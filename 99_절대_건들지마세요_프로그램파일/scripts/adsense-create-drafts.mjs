@@ -3015,11 +3015,10 @@ for (let index = 0; index < titles.length; index += 1) {
         site, title, ok: false, skipped: true, reason: "validation-held",
         summary: articleSummary, errors: 마지막오류.split(" | ").filter(Boolean), repairStats: 보정기록,
       });
-      console.log(`  보관: 같은 원고를 세 번 수정·점검했지만 통과하지 못해 저장하지 않음 — 다음 제목으로 진행합니다.`);
+      console.log(`  보관: 같은 원고를 세 번 수정·점검했지만 통과하지 못해 저장하지 않음 — 재시도 보관함에 남기고 다음 제목으로 진행합니다.`);
       진행.글건너뜀();
-      // 1개 요청은 이 제목의 오류를 실제 보관함에 남긴 뒤 끝낸다.
-      // 여러 실패 제목을 한 호출에서 반복 생성해 비용과 시간을 키우지 않는다.
-      if (limit > 0) break;
+      // 보관한 제목은 이번 실행의 선택 목록에 한 번만 있으므로 다시 생성하지 않는다.
+      // 요청한 저장 개수를 채울 때까지 다음 미사용 제목을 처리한다.
       continue;
     }
     const usage = mergeUsage(metaUsage, articleUsage);
