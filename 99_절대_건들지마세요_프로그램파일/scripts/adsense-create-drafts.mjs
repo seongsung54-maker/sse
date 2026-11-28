@@ -8,6 +8,7 @@ import {readTitleEntries, resolveTitleFile} from "./title-files.mjs";
 import {keysGuideMessage, requireLicense} from "./lib/env.mjs";
 import {wpFetch} from "./lib/wp.mjs";
 import {돈줄, 예산상태, 원장기록, 진행표시, 천단위, 퍼센트, 퍼센트문구} from "./lib/usage.mjs";
+import {appendRetryEntries} from "./lib/candidate-queue.mjs";
 
 const programRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 // 앱 판은 MAKEIT_PROJECT_ROOT 로 수강생 작업 폴더를 넘긴다 (lib/env.mjs 와 같은 규칙)
@@ -2732,8 +2733,9 @@ const requestedCount = limit > 0 ? limit : allTitleEntries.length;
 const selection = selectRandomUnusedTitleEntries(
   allTitleEntries, includeUsedTitles ? new Set() : usedTitleKeys, 0,
 );
-// 일반 요청은 새 제목만 처리하고, 재검증 보관함은 새 제목이 모두 소진된 뒤에만 꺼낸다.
-const titleEntries = selection.entries.length > 0 ? selection.entries : retryEntries;
+// 새 제목을 먼저 처리하되, 제목 목록과 워드프레스 상태가 어긋나 새 제목이 전부 중복이면
+// 같은 실행에서 재검증 보관함도 이어서 처리한다. 두 목록의 같은 제목은 한 번만 남긴다.
+const titleEntries = appendRetryEntries(selection.entries, retryEntries);
 const titles = titleEntries.map((entry) => entry.title);
 if (titles.length === 0) {
   if (allTitleEntries.length > 0 && usedTitleKeys.size > 0 && !includeUsedTitles) {
