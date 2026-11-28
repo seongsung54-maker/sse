@@ -15,7 +15,7 @@ import {fileURLToPath} from "node:url";
 import {Worker} from "node:worker_threads";
 import {homedir} from "node:os";
 
-export const 버전 = "2026-11-03b";
+export const 버전 = "2026-11-04c";
 
 // Codex 도구 호출은 5분에 응답을 끊으므로, 한 글 Worker는 그 전에 종료 결과를 돌려준다.
 const ARTICLE_WORKER_TIMEOUT_SECONDS = 180;
@@ -513,17 +513,25 @@ async function 글만들기본체({작업폴더, 사이트 = 1, 개수 = 1, 날�
   const 완료 = 줄.filter((l) => l.includes("✅ 완료")).map((l) => l.trim());
   const 실패 = 줄.filter((l) => /^\s*실패:/.test(l)).map((l) => l.trim());
   const 건너뜀 = 줄.filter((l) => /^\s*건너뜀:/.test(l)).map((l) => l.trim());
+  const 보관알림 = 줄.filter((l) => /^\s*보관:/.test(l)).map((l) => l.trim());
   const 뒤상태 = await 제목상태({작업폴더, 사이트});
   const 제목기록기준만든수 = Math.max(뒤상태.만든수 - 앞상태.만든수, 0);
   // 이번에 만든 글의 제목·발행 날짜·편집 링크 (프로그램이 남긴 last-run.json 에서)
   let 이번글 = [];
   try {
     const rows = JSON.parse(await readFile(join(결과폴더(작업폴더), `site-${String(사이트).padStart(2, "0")}`, "last-run.json"), "utf8"));
-    이번글 = (Array.isArray(rows) ? rows : []).filter((x) => x && x.ok && !x.skipped).map((x) => {
+    const 실행기록 = Array.isArray(rows) ? rows : [];
+    이번글 = 실행기록.filter((x) => x && x.ok && !x.skipped).map((x) => {
       const d = x.date ? new Date(x.date) : null;
       const 날짜 = d && !Number.isNaN(d.getTime()) ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}` : String(x.date || "");
       return {제목: x.title, 요약글: x.summary || "", 발행날짜: 날짜, 상태: x.status === "publish" ? "공개 발행" : x.status === "future" ? "예약 공개" : "임시글", 링크: x.editLink || ""};
     });
+    const 보관오류 = 실행기록
+      .filter((x) => x && x.reason === "validation-held")
+      .flatMap((x) => Array.isArray(x.errors) ? x.errors : [])
+      .map((x) => String(x).trim())
+      .filter(Boolean);
+    보관알림.push(...보관오류);
   } catch {}
   // 제목 목록 집계가 늦어도, last-run.json 안의 워드프레스 저장·검증 완료 기록은 성공의 근거다.
   // 따라서 실제 저장본이 있으면 "안 만들어짐"으로 잘못 분류하지 않는다.
@@ -532,11 +540,11 @@ async function 글만들기본체({작업폴더, 사이트 = 1, 개수 = 1, 날�
   let 결과 = "됨";
   if (만든수 > 0) 결과 = "됨";
   else if (r.종료코드 === 124) 결과 = "시간 초과";
-  else if (실패.length) 결과 = "실패";
+  else if (실패.length || 보관알림.length) 결과 = "실패";
   else if (건너뜀.length) 결과 = "건너뜀";
   else 결과 = "안 만들어짐";
-  // 실패했으면 "수강생이 할 일" 을 붙인다 (첫 실패 줄 기준). 처방표에 없는 오류도 무엇이 안 됐는지와 할 일(다시 하기)을 준다.
-  const 할일 = 결과 === "실패" && 실패.length ? 처방또는프로그램(실패[0]) : (결과 === "시간 초과" ? 처방또는프로그램("시간 초과") : null);
+  // 새 제목이 모두 소진되어 보관된 원고만 남은 경우에도 마지막 검사 오류를 함께 돌려준다.
+  const 할일 = 결과 === "실패" ? 처방또는프로그램(실패[0] || 보관알림[0] || "원고 검증 실패") : (결과 === "시간 초과" ? 처방또는프로그램("시간 초과") : null);
   return {
     결과,
     이번에만든수: 만든수,
@@ -546,6 +554,7 @@ async function 글만들기본체({작업폴더, 사이트 = 1, 개수 = 1, 날�
     실패,
     할일,
     건너뜀,
+    보관: [...new Set(보관알림)],
     이번글,
     남은제목: 뒤상태.남은수,
     지금까지만든수: 뒤상태.만든수,
