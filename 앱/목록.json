@@ -1,8 +1,8 @@
 {
-  "버전": "2026-11-04c",
+  "버전": "2026-11-04d",
   "정지": false,
   "정지안내": "",
-  "커밋": "2daa13dd0fc751f602072902ba4ec55f9c4637cf",
+  "커밋": "74b0af2bee35a54780004a849aeac932c47ce269",
   "파일": [
     "99_절대_건들지마세요_프로그램파일/scripts/adsense-auto-drafts.mjs",
     "99_절대_건들지마세요_프로그램파일/scripts/adsense-create-drafts.mjs",
@@ -14,6 +14,7 @@
     "99_절대_건들지마세요_프로그램파일/scripts/lib/paste.mjs",
     "99_절대_건들지마세요_프로그램파일/scripts/lib/sites.mjs",
     "99_절대_건들지마세요_프로그램파일/scripts/lib/usage.mjs",
+    "99_절대_건들지마세요_프로그램파일/scripts/lib/candidate-queue.mjs",
     "99_절대_건들지마세요_프로그램파일/scripts/lib/wp.mjs",
     "99_절대_건들지마세요_프로그램파일/scripts/save.mjs",
     "99_절대_건들지마세요_프로그램파일/scripts/title-files.mjs",
