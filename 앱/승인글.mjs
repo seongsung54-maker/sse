@@ -39,6 +39,8 @@ const 사이트별발행리듬 = Object.freeze({
   4: {시작시각: "10:00", 간격분: 210},
   5: {시작시각: "09:00", 간격분: 180},
   6: {시작시각: "11:00", 간격분: 240},
+  7: {시작시각: "14:00", 간격분: 480},
+  8: {시작시각: "15:00", 간격분: 480},
 });
 function 발행리듬(사이트) { return 사이트별발행리듬[Number(사이트)] || {시작시각: "08:00", 간격분: 240}; }
 
@@ -606,6 +608,76 @@ export async function 날짜재배치({작업폴더, 사이트 = 1, 하루개수
     바뀜.push({제목, 발행날짜: kst, 됨: r.ok});
   }
   return {결과: "됨", 재배치: 바뀜.length, 글: 바뀜};
+}
+
+
+// 마지막 작성 시각 뒤로만 최근 임시글을 다시 배열한다.
+// 잘못된 과거 기준일로 저장된 글을 고칠 때, 기존 공개글이나 이전 임시글은 건드리지 않는다.
+function kstDateText(time) {
+  const d = new Date(time + 9 * 60 * 60 * 1000);
+  return d.toISOString().slice(0, 10);
+}
+function kstSlotTime(dateText, hour, minute) {
+  const [year, month, day] = dateText.split("-").map(Number);
+  return Date.UTC(year, month - 1, day, hour - 9, minute, 0, 0);
+}
+function nextSequentialTimes({site, after, count}) {
+  const rhythm = 발행리듬(site);
+  const [hour, baseMinute] = rhythm.시작시각.split(":").map(Number);
+  const gapMinutes = rhythm.간격분;
+  const afterTime = new Date(after).getTime();
+  if (!Number.isFinite(afterTime)) throw new Error("기준 날짜와 시간이 올바르지 않습니다.");
+  const times = [];
+  let day = new Date(afterTime + 9 * 60 * 60 * 1000);
+  for (let tryDay = 0; tryDay < 400 && times.length < count; tryDay += 1) {
+    const dateText = kstDateText(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate()));
+    const dayKey = Number(dateText.replace(/-/g, ""));
+    const firstMinute = (baseMinute + (dayKey + Number(site) * 7) % 55) % 60;
+    const secondMinute = Math.min(59, firstMinute + 5 + ((dayKey + Number(site) * 11) % Math.max(1, 55 - firstMinute)));
+    for (let slot = 0; slot < 2 && times.length < count; slot += 1) {
+      const totalMinutes = hour * 60 + (slot === 0 ? firstMinute : secondMinute) + slot * gapMinutes;
+      const slotHour = Math.floor(totalMinutes / 60) % 24;
+      const slotDayOffset = Math.floor(totalMinutes / (24 * 60));
+      const candidate = kstSlotTime(dateText, slotHour, slot === 0 ? firstMinute : secondMinute) + slotDayOffset * 24 * 60 * 60 * 1000;
+      if (candidate > afterTime) times.push(candidate);
+    }
+    day = new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate() + 1));
+  }
+  if (times.length !== count) throw new Error("순차 발행 날짜를 모두 만들지 못했습니다.");
+  return times;
+}
+export async function 최근임시글순차재배치({작업폴더, 사이트 = 1, 이후, 개수}) {
+  const 설정 = await 설정읽기(작업폴더);
+  const s = (설정.사이트 || []).find((x) => Number(x.번호) === Number(사이트));
+  const targetCount = Math.max(1, Math.floor(Number(개수) || 0));
+  if (!s) return {결과: "설정 필요", 빠진: [\`사이트\${사이트} 워드프레스 정보\`]};
+  const {wpFetch} = await import(\`file://\${스크립트("lib/wp.mjs")}\`);
+  const base = 주소정리(s.주소);
+  const cred = Buffer.from(\`\${s.아이디}:\${s.앱비밀번호}\`).toString("base64");
+  const headers = {Authorization: \`Basic \${cred}\`, Accept: "application/json"};
+  const posts = [];
+  for (let page = 1; page <= 30; page += 1) {
+    const response = await wpFetch(\`\${base}/wp-json/wp/v2/posts?context=edit&status=draft,pending,future&per_page=100&page=\${page}&orderby=id&order=asc&_fields=id,title,status\`, {headers});
+    if (response.status === 400) break;
+    if (!response.ok) return {결과: "실패", 이유: \`워드프레스 응답 \${response.status}\`};
+    const rows = await response.json();
+    if (!Array.isArray(rows) || rows.length === 0) break;
+    posts.push(...rows);
+    if (rows.length < 100) break;
+  }
+  const targets = posts.slice(-targetCount);
+  if (targets.length !== targetCount) return {결과: "실패", 이유: "최근 임시글 수가 요청한 개수보다 적습니다."};
+  const times = nextSequentialTimes({site, after: 이후, count: targetCount});
+  const changed = [];
+  for (let i = 0; i < targets.length; i += 1) {
+    const iso = new Date(times[i]).toISOString().replace(/\.\d{3}Z$/, "");
+    const response = await wpFetch(\`\${base}/wp-json/wp/v2/posts/\${targets[i].id}\`, {method: "POST", headers: {...headers, "Content-Type": "application/json"}, body: JSON.stringify({date_gmt: iso, status: targets[i].status === "future" ? "future" : "draft"})});
+    const title = String(targets[i].title?.raw || targets[i].title?.rendered || "").replace(/<[^>]+>/g, "");
+    if (!response.ok) return {결과: "실패", 이유: \`워드프레스 날짜 저장 응답 \${response.status}\`, 글: changed};
+    const kst = new Date(times[i] + 9 * 60 * 60 * 1000).toISOString().replace("T", " ").slice(0, 16);
+    changed.push({제목: title, 발행날짜: kst});
+  }
+  return {결과: "됨", 글: changed};
 }
 
 // 진단 — 설정 상태 + 사이트 연결 + 지금까지 만든 글·쓴 돈
