@@ -2789,16 +2789,12 @@ const allTitleEntries = titleCatalog.entries;
 const previousDraftHistory = readDraftHistory(outputDir, visibleOutputDir);
 
 // 이미 쓴 글 걸러내기 ① 이 키트로 만든 기록  ② 워드프레스에 실제로 올라가 있는 글
-const existingOnWordPress = includeUsedTitles
-  ? {titles: [], complete: true}
-  : await fetchAllPostTitles({siteUrl, username, appPassword});
+// 전체 글 목록을 미리 끝까지 읽지 않습니다. 사이트별 REST 페이지 처리나
+// 대량 글 수 때문에 새 글 작성이 멈추지 않도록, 아래 반복에서 선택한 제목만
+// findExistingPostByTitle로 정확히 확인합니다. 이 확인은 OpenAI 호출보다 먼저 실행됩니다.
+const existingOnWordPress = {titles: [], dates: [], complete: true};
 if (!includeUsedTitles) {
-  if (existingOnWordPress.complete) {
-    console.log(`워드프레스에 이미 있는 글 ${existingOnWordPress.titles.length}개 확인 — 같은 제목은 빼고 진행합니다.`);
-  } else {
-    console.error(`워드프레스 글 목록을 다 읽지 못해 중복 방지를 위해 중단합니다: ${existingOnWordPress.reason}`);
-    process.exit(1);
-  }
+  console.log("워드프레스 전체 글 목록 대신 제목별 정확한 중복 확인으로 진행합니다.");
 }
 
 const retryEntries = readRetryQueue(visibleOutputDir)
