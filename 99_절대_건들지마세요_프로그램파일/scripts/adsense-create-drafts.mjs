@@ -952,18 +952,36 @@ function applyTimeOfDay(date, fixedTime) {
   return date;
 }
 
-// 기본 배치 "spread" — 하루에 perDay개, 슬롯 사이 최소 minGapHours 시간, 시각은 슬롯 안에서 무작위.
-//
-// 2026-09-21 실측: 기본이 '지금 시각' 이라 3개가 00:13·00:14·00:14 로 붙어 나왔다 (진현님: "따닥따닥").
-// 슬롯 = 08:00(KST) + k × (최소간격+1)시간 + 0~60분 무작위 → 이웃 글 사이가 항상 최소간격 이상 벌어진다.
-// 오늘 이미 지나간 슬롯은 건너뛴다(지금+10분보다 앞이면 예약이 안 걸림). 날짜는 KST 기준.
+// 기본 배치 "spread" — 사이트마다 하루 2개, 두 글은 최소 8시간 이상 벌리고 분은 서로 다르게 잡는다.
+// 사이트별 시작 시각을 흩어 두어 여러 사이트의 예약 글이 같은 시간대에 몰리지 않게 한다.
+// 오늘 이미 지난 슬롯은 건너뛴다(지금+10분보다 앞이면 예약이 안 걸림). 날짜는 KST 기준.
 const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
-function spreadDate(index, {perDay = 3, minGapHours = 3, startDate = null, 피할시각들 = [], slotStartTime = "", slotGapMinutes = 0} = {}) {
+
+function sitePublishingSchedule(site) {
+  const slotStartTime = {
+    1: "08:00", 2: "09:00", 3: "10:00", 4: "11:00",
+    5: "12:00", 6: "13:00", 7: "14:00", 8: "15:00",
+  }[Number(site)] || "08:00";
+  return {perDay: 2, minGapHours: 8, slotStartTime, slotGapMinutes: 8 * 60};
+}
+
+// 같은 날의 두 글은 분까지 같아 보이지 않도록 첫 글은 00~54분,
+// 둘째 글은 그보다 5~59분 늦게 배치한다. 따라서 실제 간격은 8시간 5~59분이다.
+function pairedSlotMinute(site, dayStartUtc, slotIndex) {
+  const dateKey = new Date(dayStartUtc + KST_OFFSET_MS).toISOString().slice(0, 10);
+  const hash = createHash("sha256").update(`publish-time:${site}:${dateKey}`).digest();
+  const firstMinute = hash[0] % 55;
+  if (slotIndex === 0) return firstMinute;
+  return firstMinute + 5 + (hash[1] % (55 - firstMinute));
+}
+
+function spreadDate(index, {site = 0, perDay = 2, minGapHours = 8, startDate = null, 피할시각들 = [], slotStartTime = "", slotGapMinutes = 0} = {}) {
   const per = Math.max(1, Math.floor(perDay));
   const startMatch = /^(\d{1,2}):(\d{2})$/.exec(String(slotStartTime));
   const startHour = startMatch ? Math.max(0, Math.min(23, Number(startMatch[1]))) : 8;
   const startMinute = startMatch ? Math.max(0, Math.min(59, Number(startMatch[2]))) : 0;
   const customGapMs = slotGapMinutes > 0 ? slotGapMinutes * 60 * 1000 : 0;
+  const pairedTwoPosts = per === 2 && customGapMs === 8 * 60 * 60 * 1000;
   const gapMs = customGapMs || (Math.max(1, minGapHours) + 1) * 60 * 60 * 1000;
   const now = Date.now();
   const 최소 = now + 10 * 60 * 1000;
@@ -984,19 +1002,25 @@ function spreadDate(index, {perDay = 3, minGapHours = 3, startDate = null, 피�
     const k = i % per;
     const t = slotStart(day, k);
     if (!겹침(t) && !겹침(t + 59 * 60 * 1000)) {
-      const jitter = Math.floor(Math.random() * 60) * 60 * 1000; // 0~59분
-      return new Date(t + jitter).toISOString();
+      const jitterMinutes = pairedTwoPosts
+        ? pairedSlotMinute(site, dayStartUtc + day * 24 * 60 * 60 * 1000, k)
+        : Math.floor(Math.random() * 60);
+      const candidate = t + jitterMinutes * 60 * 1000;
+      const requiredGap = pairedTwoPosts ? customGapMs : 간격ms;
+      if (!피할시각들.some((x) => Math.abs(x - candidate) < requiredGap)) {
+        return new Date(candidate).toISOString();
+      }
     }
     i += 1;
   }
   return new Date(slotStart(Math.floor(i / per), i % per)).toISOString();
 }
 
-function postDateForIndex(index, mode, startDate, {randomDays = 30, fixedTime = "", stepDays = 1, hourGap = 0, perDay = 3, minGapHours = 3, 피할시각들 = [], slotStartTime = "", slotGapMinutes = 0} = {}) {
+function postDateForIndex(index, mode, startDate, {site = 0, randomDays = 30, fixedTime = "", stepDays = 1, hourGap = 0, perDay = 2, minGapHours = 8, 피할시각들 = [], slotStartTime = "", slotGapMinutes = 0} = {}) {
   // 날짜를 아예 보내지 않으면 워드프레스가 지금 시각으로 저장한다 (--date-mode=now 로만).
   if (mode === "now" || mode === "none") return null;
-  // 기본값: 하루 3개, 최소 3시간 간격, 시각 무작위, 이미 잡힌 시각은 피함
-  if (mode === "spread") return spreadDate(index, {perDay, minGapHours, startDate: startDate && startDate.getTime() > Date.now() ? startDate : null, 피할시각들, slotStartTime, slotGapMinutes});
+  // 기본값: 사이트별 시작 시각에서 하루 2개, 실제 8시간 이상 간격, 분은 서로 다르게 배치
+  if (mode === "spread") return spreadDate(index, {site, perDay, minGapHours, startDate: startDate && startDate.getTime() > Date.now() ? startDate : null, 피할시각들, slotStartTime, slotGapMinutes});
 
   // 시간 간격 모드 — 글마다 N시간씩 미룬다.
   //
@@ -2674,10 +2698,15 @@ const visibleOutputDir = join(
 // 예전 기본값은 past-daily(30일 전부터 하루 1개)였는데, 아무도 그렇게 설정한 적이
 // 없는데 갑자기 한 달 전 날짜가 찍혀 나와 혼란스러웠다.
 const dateMode = argValue("date-mode", "spread"); // 기본: 하루 3개 · 최소 3시간 간격 · 무작위 시각 (예전 기본 now 는 --date-mode=now)
-const perDay = Math.max(1, Number(argValue("per-day", "3")) || 3);
-const minGapHours = Math.max(1, Number(argValue("min-gap-hours", "3")) || 3);
-const slotStartTime = argValue("slot-start-time", "");
-const slotGapMinutes = Math.max(0, Number(argValue("slot-gap-minutes", "0")) || 0);
+const 기본발행일정 = sitePublishingSchedule(site);
+const perDay = Math.max(1, Number(argValue("per-day", String(기본발행일정.perDay))) || 기본발행일정.perDay);
+const minGapHours = Math.max(1, Number(argValue("min-gap-hours", String(기본발행일정.minGapHours))) || 기본발행일정.minGapHours);
+const 지정시작시각 = argValue("slot-start-time", "");
+const slotStartTime = 지정시작시각 || 기본발행일정.slotStartTime;
+const 지정슬롯간격 = argValue("slot-gap-minutes", "");
+const slotGapMinutes = 지정슬롯간격 === ""
+  ? (perDay === 2 ? 기본발행일정.slotGapMinutes : 0)
+  : Math.max(0, Number(지정슬롯간격) || 0);
 const randomDays = Number(argValue("random-days", "30")) || 30;
 // 시간은 기본적으로 무작위다. 굳이 고정하려면 --fixed-time=18:00 처럼 붙인다.
 const fixedTime = argValue("fixed-time", "");
@@ -2786,7 +2815,7 @@ if (titleCatalog.warnings.length > 0) {
 console.log(`워드프레스 카테고리 ${wordpressCategories.length}개 확인 / 글마다 제목에 맞춰 자동 선택`);
 console.log("본문 전체는 화면에 출력하지 않고, 워드프레스 임시글과 outputs 폴더에만 저장함.");
 if (dateMode === "spread") {
-  console.log(`임시글 날짜: 하루 ${perDay}개 · 최소 ${minGapHours}시간 간격 · 시각 무작위 (오늘 지난 시간대는 건너뜀) — 발행을 누르면 그 시각에 예약 공개됩니다`);
+  console.log(`임시글 날짜: 하루 ${perDay}개 · 최소 ${minGapHours}시간 간격 · 사이트${site} 시작 ${slotStartTime} · 분은 서로 다르게 무작위 (오늘 지난 시간대는 건너뜀) — 발행을 누르면 그 시각에 예약 공개됩니다`);
 }
 if (dateMode === "random") {
   console.log(`임시글 날짜: 최근 ${randomDays}일 안에서 무작위${fixedTime ? ` / 시각 ${fixedTime} 고정` : " (시간도 무작위)"}`);
@@ -3059,7 +3088,7 @@ for (let index = 0; index < titles.length; index += 1) {
     writeFileSync(localPath, htmlWithImage, "utf8");
     writeFileSync(visiblePath, htmlWithImage, "utf8");
 
-    const postDate = postDateForIndex(index + dateOffset, dateMode, startDate, {randomDays, fixedTime, stepDays, hourGap, perDay, minGapHours, 피할시각들: 잡힌시각들, slotStartTime, slotGapMinutes});
+    const postDate = postDateForIndex(index + dateOffset, dateMode, startDate, {site, randomDays, fixedTime, stepDays, hourGap, perDay, minGapHours, 피할시각들: 잡힌시각들, slotStartTime, slotGapMinutes});
     const postStatus = publish ? "publish" : "draft";
     // 먼저 임시글로 저장해 실제 워드프레스 저장본을 검사한다.
     // 공개 요청은 이 검사를 통과한 뒤에만 최종 상태를 바꾼다.
