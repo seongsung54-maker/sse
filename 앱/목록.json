@@ -1,11 +1,12 @@
 {
-  "버전": "2026-11-04f",
+  "버전": "2026-11-04g",
   "정지": false,
   "정지안내": "",
-  "커밋": "3dc42d342ad1165089266321846c5fcdba980fbe",
+  "커밋": "02a6cbce176a817d3d1ab655f23326d599192a9c",
   "파일": [
     "99_절대_건들지마세요_프로그램파일/scripts/adsense-auto-drafts.mjs",
     "99_절대_건들지마세요_프로그램파일/scripts/adsense-create-drafts.mjs",
+    "99_절대_건들지마세요_프로그램파일/scripts/reschedule-recent-drafts.mjs",
     "99_절대_건들지마세요_프로그램파일/scripts/check-kit.mjs",
     "99_절대_건들지마세요_프로그램파일/scripts/create-env-local.mjs",
     "99_절대_건들지마세요_프로그램파일/scripts/doctor.mjs",
