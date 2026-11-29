@@ -1753,7 +1753,7 @@ function estimateImageCostUsd({model, quality, size}) {
 
 function siteImageStyle(site) {
   const styles = {
-    7: "Site 7 visual style: softly dimensional 3D editorial illustration; rounded polished forms; gentle studio lighting; subtle soft shadows; warm cream background; calm muted colors; clean educational composition. Preserve all no-text and no-person rules; express the topic only through non-human objects, fabrics, tools, and spaces.",
+    7: "Site 7 visual style: cute 3D character illustration with Korean human characters wearing simplified hanbok; rounded stylized proportions; expressive friendly faces; smooth toy-like material shading; gentle soft shadows; a simple bright graphic backdrop with rounded cream, mint, and green color shapes; warm, approachable educational composition. Show one or two characters naturally looking at, wearing, arranging, or discussing the clothing, fabric, or traditional object in the scene. Never use photorealism or realistic product-render styling.",
     8: "Site 8 visual style: bold flat 2D editorial illustration; vivid cobalt blue, navy, coral, orange, and warm cream palette; strong color blocking; simplified geometric objects; subtle hand-drawn texture; clean modern educational composition. Preserve all no-text and no-person rules; use blank or abstracted digital objects with no readable UI.",
   };
   return styles[Number(site)] || "";
@@ -1772,7 +1772,9 @@ function buildImagePrompt({title, meta, site}) {
     "Style: clean, trustworthy, calm educational mood, realistic lighting, simple uncluttered background, one strong focal point.",
     "Composition: landscape 3:2 featured image, main subject centered, clean margins on all sides, clearly readable as a small thumbnail.",
     "STRICT RULE - NO TEXT AT ALL: the image must contain absolutely no text of any kind in any language or script. No Korean, no English, no numbers, no letters, no words, no signs, no labels, no captions, no subtitles, no watermarks, no logos, no UI text, no writing on paper, screens, boards, packaging, clothing or walls. If the scene would naturally include a sign, screen, document, book or label, render it blank, blurred or turned away so that nothing readable appears anywhere.",
-    "Do not include people, human figures, portraits, faces, hands, or body parts. Depict the topic through objects, spaces, landscapes, tools, documents turned away, or other non-human visual elements only. Also exclude copyrighted characters, fake official documents, brand marks, medical, legal or financial claims, before-and-after imagery, and clickbait elements.",
+    Number(site) === 7
+      ? "For Site 7, include one or two Korean human characters only in the cute 3D illustration style described above. Use friendly simplified faces and natural whole-body poses; do not make them realistic people or photographs. Also exclude copyrighted characters, fake official documents, brand marks, medical, legal or financial claims, before-and-after imagery, and clickbait elements."
+      : "Do not include people, human figures, portraits, faces, hands, or body parts. Depict the topic through objects, spaces, landscapes, tools, documents turned away, or other non-human visual elements only. Also exclude copyrighted characters, fake official documents, brand marks, medical, legal or financial claims, before-and-after imagery, and clickbait elements.",
   ].filter(Boolean).join("\n");
 }
 
