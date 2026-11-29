@@ -650,16 +650,16 @@ export async function 최근임시글순차재배치({작업폴더, 사이트 = 
   const 설정 = await 설정읽기(작업폴더);
   const s = (설정.사이트 || []).find((x) => Number(x.번호) === Number(사이트));
   const targetCount = Math.max(1, Math.floor(Number(개수) || 0));
-  if (!s) return {결과: "설정 필요", 빠진: [\`사이트\${사이트} 워드프레스 정보\`]};
-  const {wpFetch} = await import(\`file://\${스크립트("lib/wp.mjs")}\`);
+  if (!s) return {결과: "설정 필요", 빠진: [`사이트${사이트} 워드프레스 정보`]};
+  const {wpFetch} = await import(`file://${스크립트("lib/wp.mjs")}`);
   const base = 주소정리(s.주소);
-  const cred = Buffer.from(\`\${s.아이디}:\${s.앱비밀번호}\`).toString("base64");
-  const headers = {Authorization: \`Basic \${cred}\`, Accept: "application/json"};
+  const cred = Buffer.from(`${s.아이디}:${s.앱비밀번호}`).toString("base64");
+  const headers = {Authorization: `Basic ${cred}`, Accept: "application/json"};
   const posts = [];
   for (let page = 1; page <= 30; page += 1) {
-    const response = await wpFetch(\`\${base}/wp-json/wp/v2/posts?context=edit&status=draft,pending,future&per_page=100&page=\${page}&orderby=id&order=asc&_fields=id,title,status\`, {headers});
+    const response = await wpFetch(`${base}/wp-json/wp/v2/posts?context=edit&status=draft,pending,future&per_page=100&page=${page}&orderby=id&order=asc&_fields=id,title,status`, {headers});
     if (response.status === 400) break;
-    if (!response.ok) return {결과: "실패", 이유: \`워드프레스 응답 \${response.status}\`};
+    if (!response.ok) return {결과: "실패", 이유: `워드프레스 응답 ${response.status}`};
     const rows = await response.json();
     if (!Array.isArray(rows) || rows.length === 0) break;
     posts.push(...rows);
@@ -671,9 +671,9 @@ export async function 최근임시글순차재배치({작업폴더, 사이트 = 
   const changed = [];
   for (let i = 0; i < targets.length; i += 1) {
     const iso = new Date(times[i]).toISOString().replace(/\.\d{3}Z$/, "");
-    const response = await wpFetch(\`\${base}/wp-json/wp/v2/posts/\${targets[i].id}\`, {method: "POST", headers: {...headers, "Content-Type": "application/json"}, body: JSON.stringify({date_gmt: iso, status: targets[i].status === "future" ? "future" : "draft"})});
+    const response = await wpFetch(`${base}/wp-json/wp/v2/posts/${targets[i].id}`, {method: "POST", headers: {...headers, "Content-Type": "application/json"}, body: JSON.stringify({date_gmt: iso, status: targets[i].status === "future" ? "future" : "draft"})});
     const title = String(targets[i].title?.raw || targets[i].title?.rendered || "").replace(/<[^>]+>/g, "");
-    if (!response.ok) return {결과: "실패", 이유: \`워드프레스 날짜 저장 응답 \${response.status}\`, 글: changed};
+    if (!response.ok) return {결과: "실패", 이유: `워드프레스 날짜 저장 응답 ${response.status}`, 글: changed};
     const kst = new Date(times[i] + 9 * 60 * 60 * 1000).toISOString().replace("T", " ").slice(0, 16);
     changed.push({제목: title, 발행날짜: kst});
   }
