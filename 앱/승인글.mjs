@@ -15,7 +15,7 @@ import {fileURLToPath} from "node:url";
 import {Worker} from "node:worker_threads";
 import {homedir} from "node:os";
 
-export const 버전 = "2026-12-07a";
+export const 버전 = "2026-12-07b";
 
 // Codex 도구 호출은 5분에 응답을 끊으므로, 한 글 Worker는 그 전에 종료 결과를 돌려준다.
 const ARTICLE_WORKER_TIMEOUT_SECONDS = 260;
@@ -507,6 +507,9 @@ async function 글만들기본체({작업폴더, 사이트 = 1, 개수 = 1, 날�
     } catch {}
     if (오늘만든 > 0) argv.push(`--date-offset=${오늘만든}`);
   }
+  const 실행기록파일 = join(결과폴더(작업폴더), `site-${String(사이트).padStart(2, "0")}`, "last-run.json");
+  let 실행전기록 = "";
+  try { 실행전기록 = await readFile(실행기록파일, "utf8"); } catch {}
   const r = await 실행({작업폴더, 스크립트이름: "adsense-create-drafts.mjs", argv, 시간초: ARTICLE_WORKER_TIMEOUT_SECONDS});
 
   const 줄 = r.출력.split("\n");
@@ -521,7 +524,11 @@ async function 글만들기본체({작업폴더, 사이트 = 1, 개수 = 1, 날�
   // 이번에 만든 글의 제목·발행 날짜·편집 링크 (프로그램이 남긴 last-run.json 에서)
   let 이번글 = [];
   try {
-    const rows = JSON.parse(await readFile(join(결과폴더(작업폴더), `site-${String(사이트).padStart(2, "0")}`, "last-run.json"), "utf8"));
+    const 실행후기록 = await readFile(실행기록파일, "utf8");
+    // Worker가 시간 초과되면 last-run.json은 이전 실행 내용 그대로다.
+    // 이 경우 과거 글을 이번 성공으로 세지 않는다.
+    if (실행후기록 === 실행전기록) throw new Error("이번 실행의 저장 기록이 아직 없음");
+    const rows = JSON.parse(실행후기록);
     const 실행기록 = Array.isArray(rows) ? rows : [];
     이번글 = 실행기록.filter((x) => x && x.ok && !x.skipped).map((x) => {
       const d = x.date ? new Date(x.date) : null;
