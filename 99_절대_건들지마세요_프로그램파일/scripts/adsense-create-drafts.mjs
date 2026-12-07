@@ -850,6 +850,49 @@ function retryQueueFile(outputDir) {
   return join(outputDir, "validation-retry-queue.json");
 }
 
+// 실행 중인 제목을 먼저 기록한다. Worker가 시간 초과로 종료돼도 다음 실행에서
+// 같은 제목을 다시 고르지 않고 재시도 보관함으로 옮긴 뒤 새 제목을 이어서 처리한다.
+function activeRunFile(outputDir) {
+  return join(outputDir, "active-article-run.json");
+}
+
+function readActiveRun(outputDir) {
+  try {
+    const value = JSON.parse(readFileSync(activeRunFile(outputDir), "utf8"));
+    return value && normalizeSpaces(value.title) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function markActiveRun(outputDir, entry) {
+  mkdirSync(outputDir, {recursive: true});
+  writeFileSync(activeRunFile(outputDir), JSON.stringify({
+    site: Number(entry.site || 0),
+    title: normalizeSpaces(entry.title),
+    titleEntry: entry.titleEntry || {title: normalizeSpaces(entry.title)},
+    startedAt: new Date().toISOString(),
+  }, null, 2), "utf8");
+}
+
+function clearActiveRun(outputDir) {
+  try { rmSync(activeRunFile(outputDir), {force: true}); } catch {}
+}
+
+function recoverInterruptedRun(outputDir, site) {
+  const active = readActiveRun(outputDir);
+  if (!active || Number(active.site) !== Number(site)) return null;
+  upsertRetryQueueEntry(outputDir, {
+    ...active,
+    site,
+    status: "held",
+    validationCycles: 0,
+    errors: ["이전 실행이 끝나기 전에 중단되어 재시도 보관함으로 옮김"],
+  });
+  clearActiveRun(outputDir);
+  return active;
+}
+
 function readRetryQueue(outputDir) {
   return readJsonArray(retryQueueFile(outputDir))
     .filter((entry) => entry && normalizeSpaces(entry.title))
@@ -2799,6 +2842,13 @@ if (!includeUsedTitles) {
   console.log("워드프레스 전체 글 목록 대신 제목별 정확한 중복 확인으로 진행합니다.");
 }
 
+mkdirSync(outputDir, {recursive: true});
+mkdirSync(visibleOutputDir, {recursive: true});
+const interruptedRun = recoverInterruptedRun(visibleOutputDir, site);
+if (interruptedRun) {
+  console.log(`보관: 이전에 중단된 제목을 재시도 보관함으로 옮기고 새 제목부터 이어서 처리합니다.`);
+}
+
 const retryEntries = readRetryQueue(visibleOutputDir)
   .filter((entry) => entry.status === "held")
   .map((entry) => ({...entry.titleEntry, title: entry.title, retryEntry: entry}));
@@ -2916,6 +2966,7 @@ for (let index = 0; index < titles.length; index += 1) {
     const recentSummaries = [...previousDraftHistory, ...results]
       .filter((item) => item.ok && normalizeSpaces(item.summary || ""))
       .map((item) => item.summary);
+    markActiveRun(visibleOutputDir, {site, title, titleEntry});
     const made = await generateArticle({apiKey: env.OPENAI_API_KEY, model, title, minChars, 키워드: 이글키워드, site, recentSummaries});
     let html = made.html;
     let articleUsage = made.usage;
@@ -3097,6 +3148,7 @@ for (let index = 0; index < titles.length; index += 1) {
         site, title, ok: false, skipped: true, reason: "validation-held",
         summary: articleSummary, errors: 마지막오류.split(" | ").filter(Boolean), repairStats: 보정기록,
       });
+      clearActiveRun(visibleOutputDir);
       console.log(`  보관: 같은 원고를 세 번 수정·점검했지만 통과하지 못해 저장하지 않음 — 재시도 보관함에 남기고 다음 제목으로 진행합니다.`);
       진행.글건너뜀();
       // 보관한 제목은 이번 실행의 선택 목록에 한 번만 있으므로 다시 생성하지 않는다.
@@ -3221,6 +3273,7 @@ for (let index = 0; index < titles.length; index += 1) {
       const remaining = readRetryQueue(outputDir).filter((entry) => titleKey(entry.title) !== titleKey(title));
       writeFileSync(retryFile, JSON.stringify(remaining, null, 2), "utf8");
     }
+    clearActiveRun(visibleOutputDir);
     const categorySourceLabel = selectedCategory?.source ? `(${selectedCategory.source})` : "";
     const categoryLabel = selectedCategory ? ` / 카테고리 ${selectedCategory.name}${categorySourceLabel}` : " / 카테고리 미지정";
     // 이 글은 위에서 results 에 이미 담겼다. 여기서 또 더하면 두 배로 세어진다.
@@ -3246,6 +3299,7 @@ for (let index = 0; index < titles.length; index += 1) {
     console.log(돈2);
     진행.글완료(예산.있음 ? `지금까지 ${예산.쓴글수}개 · 약 ${천단위(예산.쓴krw)}원 (${퍼센트문구(예산.쓴퍼센트)}) · 남은 돈 약 ${천단위(예산.남은krw)}원 (${퍼센트문구(예산.남은퍼센트)})` : `이번 실행 ${이번실행.글수}개 · 약 ${천단위(이번실행.krw)}원`);
   } catch (error) {
+    clearActiveRun(visibleOutputDir);
     let message = error instanceof Error ? error.message : String(error);
     if (/fetch failed|ENOTFOUND|ECONNREFUSED|certificate/i.test(message)) {
       message += " → 사이트 주소를 확인해주세요. https:// 를 포함한 전체 도메인(예: https://example.com)인지, 오타가 없는지 확인한 뒤 다시 실행하면 됩니다.";
