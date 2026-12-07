@@ -16,7 +16,7 @@ const projectRoot = String(process.env.MAKEIT_PROJECT_ROOT || "").trim() || dirn
 const GPT54_MINI_INPUT_PER_1M = 0.75;
 const GPT54_MINI_OUTPUT_PER_1M = 4.5;
 const DEFAULT_USD_KRW = 1543.57527;
-const DEFAULT_IMAGE_MODEL = "gpt-image-1";
+const DEFAULT_IMAGE_MODEL = "gpt-image-2";
 const DEFAULT_IMAGE_QUALITY = "low";
 const DEFAULT_IMAGE_SIZE = "1536x1024";
 const DEFAULT_IMAGE_OUTPUT_FORMAT = "jpeg";
@@ -2867,7 +2867,9 @@ const selection = selectRandomUnusedTitleEntries(
 // 같은 실행에서 재검증 보관함도 이어서 처리한다. 두 목록의 같은 제목은 한 번만 남긴다.
 // 새 제목이 남아 있으면 이번 실행에는 그만 처리한다. 재시도 보관함은 제목이 모두 소진된
 // 경우에만 이어서 꺼내므로, 보관 항목이 많은 날에도 요청 수보다 훨씬 많은 시도를 하지 않는다.
-const titleEntries = selection.entries.length > 0 ? selection.entries : appendRetryEntries([], retryEntries);
+const titleEntries = selection.entries.length > 0
+  ? selection.entries
+  : appendRetryEntries([], retryEntries).slice(0, requestedCount);
 const titles = titleEntries.map((entry) => entry.title);
 if (titles.length === 0) {
   if (allTitleEntries.length > 0 && usedTitleKeys.size > 0 && !includeUsedTitles) {
