@@ -2868,7 +2868,17 @@ const selection = selectRandomUnusedTitleEntries(
 // 경우에만 이어서 꺼내므로, 보관 항목이 많은 날에도 요청 수보다 훨씬 많은 시도를 하지 않는다.
 // 재검증 보관함은 다음 새 제목이 있을 때만 별도 재시도 단계에서 다룬다.
  // 새 제목이 모두 소진됐을 때 자동으로 다시 꺼내면 이미 저장된 글을 다시 고르는 문제가 생길 수 있다.
-const titleEntries = selection.entries;
+let retrySelection = [];
+if (selection.entries.length === 0 && retryEntries.length > 0 && !includeUsedTitles) {
+  // 보관 제목은 다시 쓰기 전에 워드프레스 전체 제목과 대조한다.
+  // 이 단계는 새 제목이 없을 때만 수행하므로, 평소 글쓰기 속도에는 영향을 주지 않는다.
+  const retryPosts = await fetchAllPostTitles({siteUrl, username, appPassword});
+  if (retryPosts.complete) {
+    const retryPostKeys = new Set(retryPosts.titles.map((title) => titleKey(title)));
+    retrySelection = appendRetryEntries([], retryEntries.filter((entry) => !retryPostKeys.has(titleKey(entry.title)))).slice(0, requestedCount);
+  }
+}
+const titleEntries = selection.entries.length > 0 ? selection.entries : retrySelection;
 const titles = titleEntries.map((entry) => entry.title);
 if (titles.length === 0) {
   if (allTitleEntries.length > 0 && usedTitleKeys.size > 0 && !includeUsedTitles) {
