@@ -1,8 +1,8 @@
 {
-  "버전": "2026-12-15h",
+  "버전": "2026-12-15i",
   "정지": false,
   "정지안내": "",
-  "커밋": "83f9f7d350615af2d904b9462ad049ab62e5a523",
+  "커밋": "316c558935896ddd175664dafed10b7b33453b0d",
   "파일": [
     "99_절대_건들지마세요_프로그램파일/scripts/adsense-auto-drafts.mjs",
     "99_절대_건들지마세요_프로그램파일/scripts/adsense-create-drafts.mjs",
