@@ -963,11 +963,16 @@ function mergeDraftHistory(...entryGroups) {
 }
 
 function readDraftHistory(outputDir, visibleOutputDir) {
+  // 수강생 작업 폴더의 확인용 기록이 현재 기준이다.
+  // 오래된 프로그램 출력 경로의 기록이 남아 있으면 제목이 전부 사용된 것으로 잘못 판정될 수 있다.
+  const visible = mergeDraftHistory(
+    readJsonArray(join(visibleOutputDir, "draft-history.json")),
+    readJsonArray(join(visibleOutputDir, "last-run.json")),
+  );
+  if (visible.length > 0) return visible;
   return mergeDraftHistory(
     readJsonArray(join(outputDir, "draft-history.json")),
     readJsonArray(join(outputDir, "last-run.json")),
-    readJsonArray(join(visibleOutputDir, "draft-history.json")),
-    readJsonArray(join(visibleOutputDir, "last-run.json")),
   );
 }
 
