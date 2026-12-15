@@ -111,7 +111,7 @@ export async function wpFetch(url, options = {}) {
 
   const send = async (target) => {
     const {signal: callerSignal, ...requestOptions} = options;
-    const timeoutMs = Number(process.env.WP_REQUEST_TIMEOUT_MS || DEFAULT_WP_REQUEST_TIMEOUT_MS);
+    const timeoutMs = Number(globalThis.process?.env?.WP_REQUEST_TIMEOUT_MS || DEFAULT_WP_REQUEST_TIMEOUT_MS);
     let response;
     try {
       response = await fetch(target, {...requestOptions, headers, signal: callerSignal || AbortSignal.timeout(timeoutMs)});
