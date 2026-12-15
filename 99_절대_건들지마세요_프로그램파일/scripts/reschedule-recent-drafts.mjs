@@ -18,12 +18,12 @@ function kstSlotTime(dateText, hour, minute) {
 }
 function siteRhythm(site) {
   return {
-    1: {start: "08:00", gap: 240},
-    2: {start: "09:00", gap: 480},
-    3: {start: "10:00", gap: 480},
-    4: {start: "11:00", gap: 480},
-    5: {start: "12:00", gap: 480},
-    6: {start: "13:00", gap: 480},
+    1: {start: "08:00", gap: 480},
+    2: {start: "08:00", gap: 480},
+    3: {start: "09:00", gap: 480},
+    4: {start: "10:00", gap: 480},
+    5: {start: "09:00", gap: 480},
+    6: {start: "11:00", gap: 480},
     7: {start: "14:00", gap: 480},
     8: {start: "15:00", gap: 480},
   }[site] || {start: "08:00", gap: 480};
