@@ -2869,7 +2869,7 @@ const selection = selectRandomUnusedTitleEntries(
 // 경우에만 이어서 꺼내므로, 보관 항목이 많은 날에도 요청 수보다 훨씬 많은 시도를 하지 않는다.
 const titleEntries = selection.entries.length > 0
   ? selection.entries
-  : appendRetryEntries([], retryEntries).slice(0, requestedCount);
+  : appendRetryEntries([], retryEntries.filter((entry) => !existingOnWordPress.titles.some((title) => titleKey(title) === titleKey(entry.title)))).slice(0, requestedCount);
 const titles = titleEntries.map((entry) => entry.title);
 if (titles.length === 0) {
   if (allTitleEntries.length > 0 && usedTitleKeys.size > 0 && !includeUsedTitles) {
