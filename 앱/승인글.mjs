@@ -809,7 +809,7 @@ export async function 준비({작업폴더, 수강코드목록 = 기본수강코
   const 상태 = await 설정상태(작업폴더, 수강코드목록);
   const 설정 = await 설정읽기(작업폴더);
   const 제목 = [];
-  for (const s of 설정.사이트 || []) 제목.push(await 제목상태({작업폴더, 사이트: s.번호}));
+  for (const s of 설정.사이트 || []) 제목.push(await 제목상태({작업폴더, 사이트: s.번호, 워드프레스대조: true}));
   if (제목.length === 0) 제목.push(await 제목상태({작업폴더, 사이트: 1, 워드프레스대조: true}));
   const 키설정끝 = Boolean(설정.수강코드 && 설정.openai키 && (설정.사이트 || []).length > 0);
   return {버전, 대본, 키설정끝, 사이트수: (설정.사이트 || []).length, 사이트목록: (설정.사이트 || []).map((s) => `${s.번호}번 ${s.주소}`), 키설정파일: "애드센스 승인글/00_설정/키설정.txt", 설정: 상태, 제목};
