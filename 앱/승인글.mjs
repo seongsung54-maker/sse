@@ -393,7 +393,7 @@ export async function 제목상태({작업폴더, 사이트 = 1, 워드프레스
     const rows = JSON.parse(await readFile(join(결과폴더(작업폴더), `site-${String(사이트).padStart(2, "0")}`, "draft-history.json"), "utf8"));
     if (Array.isArray(rows)) for (const r of rows) if (r && r.title) 쓴키.add(제목키(r.title));
   } catch {}
-  const 만든수 = 쓴키.size;
+  const 기록만든수 = 쓴키.size;
   let 워드프레스에이미있음 = null, 대조 = "안 함";
   if (워드프레스대조) {
     const 설정 = await 설정읽기(작업폴더);
@@ -406,8 +406,9 @@ export async function 제목상태({작업폴더, 사이트 = 1, 워드프레스
       대조 = r.완료 ? `됨 (워드프레스 글 ${r.titles.length}개 확인)` : `일부만 (${r.이유})`;
     } else 대조 = "사이트 정보 없음";
   }
+  const 만든수 = 쓴키.size;
   const 남은수 = 제목들.filter((t) => !쓴키.has(제목키(t))).length;
-  return {사이트, 제목수: 전체, 만든수, 워드프레스에이미있음, 대조, 남은수};
+  return {사이트, 제목수: 전체, 만든수, 기록만든수, 워드프레스에이미있음, 대조, 남은수};
 }
 
 // ───────── 실행 (코드스페이스 판 스크립트를 Worker 로) ─────────
@@ -474,7 +475,7 @@ async function 글만들기본체({작업폴더, 사이트 = 1, 개수 = 1, 날�
   if (!설정.openai키) 빠진.push("OpenAI 키");
   if (!(설정.사이트 || []).some((s) => Number(s.번호) === Number(사이트))) 빠진.push(`사이트${사이트} 워드프레스 정보`);
   if (빠진.length) return {결과: "설정 필요", 빠진};
-  const 앞상태 = await 제목상태({작업폴더, 사이트});
+  const 앞상태 = await 제목상태({작업폴더, 사이트, 워드프레스대조: false});
   if (앞상태.남은수 === 0) return {결과: "제목 없음", ...앞상태};
 
   const argv = ["--site=" + 사이트, "--limit=" + 개수];
@@ -521,7 +522,7 @@ async function 글만들기본체({작업폴더, 사이트 = 1, 개수 = 1, 날�
   const 실패 = 줄.filter((l) => /^\s*실패:/.test(l)).map((l) => l.trim());
   const 건너뜀 = 줄.filter((l) => /^\s*건너뜀:/.test(l)).map((l) => l.trim());
   const 보관알림 = 줄.filter((l) => /^\s*보관:/.test(l)).map((l) => l.trim());
-  const 뒤상태 = await 제목상태({작업폴더, 사이트});
+  const 뒤상태 = await 제목상태({작업폴더, 사이트, 워드프레스대조: false});
   const 제목기록기준만든수 = Math.max(뒤상태.만든수 - 앞상태.만든수, 0);
   // 이번에 만든 글의 제목·발행 날짜·편집 링크 (프로그램이 남긴 last-run.json 에서)
   let 이번글 = [];
@@ -731,7 +732,7 @@ export async function 진단({작업폴더, 수강코드목록 = 기본수강코
   const 상태 = await 설정상태(작업폴더, 수강코드목록);
   const 설정 = await 설정읽기(작업폴더);
   const 제목 = [];
-  for (const s of 설정.사이트 || []) 제목.push(await 제목상태({작업폴더, 사이트: s.번호}));
+  for (const s of 설정.사이트 || []) 제목.push(await 제목상태({작업폴더, 사이트: s.번호, 워드프레스대조: true}));
   let 돈 = null;
   try {
     const {예산상태} = await import(`file://${스크립트("lib/usage.mjs")}`);
@@ -809,7 +810,7 @@ export async function 준비({작업폴더, 수강코드목록 = 기본수강코
   const 설정 = await 설정읽기(작업폴더);
   const 제목 = [];
   for (const s of 설정.사이트 || []) 제목.push(await 제목상태({작업폴더, 사이트: s.번호}));
-  if (제목.length === 0) 제목.push(await 제목상태({작업폴더, 사이트: 1}));
+  if (제목.length === 0) 제목.push(await 제목상태({작업폴더, 사이트: 1, 워드프레스대조: true}));
   const 키설정끝 = Boolean(설정.수강코드 && 설정.openai키 && (설정.사이트 || []).length > 0);
   return {버전, 대본, 키설정끝, 사이트수: (설정.사이트 || []).length, 사이트목록: (설정.사이트 || []).map((s) => `${s.번호}번 ${s.주소}`), 키설정파일: "애드센스 승인글/00_설정/키설정.txt", 설정: 상태, 제목};
 }
