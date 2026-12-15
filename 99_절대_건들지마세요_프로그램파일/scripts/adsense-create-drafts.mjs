@@ -2867,9 +2867,9 @@ const selection = selectRandomUnusedTitleEntries(
 // 같은 실행에서 재검증 보관함도 이어서 처리한다. 두 목록의 같은 제목은 한 번만 남긴다.
 // 새 제목이 남아 있으면 이번 실행에는 그만 처리한다. 재시도 보관함은 제목이 모두 소진된
 // 경우에만 이어서 꺼내므로, 보관 항목이 많은 날에도 요청 수보다 훨씬 많은 시도를 하지 않는다.
-const titleEntries = selection.entries.length > 0
-  ? selection.entries
-  : appendRetryEntries([], retryEntries.filter((entry) => !existingOnWordPress.titles.some((title) => titleKey(title) === titleKey(entry.title)))).slice(0, requestedCount);
+// 재검증 보관함은 다음 새 제목이 있을 때만 별도 재시도 단계에서 다룬다.
+ // 새 제목이 모두 소진됐을 때 자동으로 다시 꺼내면 이미 저장된 글을 다시 고르는 문제가 생길 수 있다.
+const titleEntries = selection.entries;
 const titles = titleEntries.map((entry) => entry.title);
 if (titles.length === 0) {
   if (allTitleEntries.length > 0 && usedTitleKeys.size > 0 && !includeUsedTitles) {
