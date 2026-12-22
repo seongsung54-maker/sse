@@ -2374,8 +2374,8 @@ function ensureHeadingBodies(html, title) {
 
 function fallbackCoreSentence(title, focusKeyword = "") {
   const topic = compactKoreanPhrase(title);
-  const keywordPart = focusKeyword ? " " + focusKeyword + "와" : "";
-  return "이 글의 핵심은 " + topic + "의 특징을" + keywordPart + " 실제 쓰임에 연결해 살피는 데 있습니다.";
+  const subject = focusKeyword ? focusKeyword + "와 " + topic : topic;
+  return "이 글의 핵심은 " + subject + "의 특징을 실제 쓰임과 연결해 살피는 데 있습니다.";
 }
 
 function replaceFinalCoreSection(html, title, focusKeyword = "") {
