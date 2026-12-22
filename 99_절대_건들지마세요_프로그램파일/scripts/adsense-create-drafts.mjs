@@ -1395,6 +1395,32 @@ async function fetchAllPostTitles({siteUrl, username, appPassword}) {
   return {titles, dates, complete: false, reason: "글 목록 조회 한도(3000개)를 넘었습니다"};
 }
 
+async function fetchScheduledPostDates({siteUrl, username, appPassword}) {
+  const credentials = wordpressCredentials(username, appPassword);
+  const base = wordpressBaseUrl(siteUrl);
+  const dates = [];
+  for (let page = 1; page <= 30; page += 1) {
+    const url = base + "/wp-json/wp/v2/posts?context=edit&status=future&per_page=100&page=" + page + "&orderby=date&order=asc&_fields=date_gmt,status";
+    let response;
+    try {
+      response = await wpFetch(url, {headers: {Authorization: "Basic " + credentials, Accept: "application/json"}});
+    } catch (error) {
+      return {dates, complete: false, reason: error instanceof Error ? error.message : String(error)};
+    }
+    if (response.status === 400) return {dates, complete: page > 1};
+    if (!response.ok) return {dates, complete: false, reason: "상태 코드 " + response.status};
+    const posts = await response.json().catch(() => null);
+    if (!Array.isArray(posts) || posts.length === 0) return {dates, complete: true};
+    for (const post of posts) {
+      const value = String(post?.date_gmt || "");
+      const time = Date.parse(value.endsWith("Z") ? value : value + "Z");
+      if (Number.isFinite(time) && time > Date.now() - 60 * 60 * 1000) dates.push(time);
+    }
+    if (posts.length < 100) return {dates, complete: true};
+  }
+  return {dates, complete: false, reason: "예약 글 목록 조회 한도 초과"};
+}
+
 async function findExistingPostByTitle({siteUrl, username, appPassword, title}) {
   const credentials = wordpressCredentials(username, appPassword);
   const url = `${wordpressBaseUrl(siteUrl)}/wp-json/wp/v2/posts?context=edit&status=draft,pending,future,publish,private&search=${encodeURIComponent(title)}&per_page=50&_fields=id,title,status`;
@@ -2820,6 +2846,9 @@ const previousDraftHistory = readDraftHistory(outputDir, visibleOutputDir);
 const existingOnWordPress = {titles: [], dates: [], complete: true};
 if (!includeUsedTitles) {
   console.log("워드프레스 전체 글 목록 대신 제목별 정확한 중복 확인으로 진행합니다.");
+  // 제목 전체 목록은 읽지 않되, 이미 예약된 시각만 가져와 다음 예약 시간과 겹치지 않게 한다.
+  const scheduled = await fetchScheduledPostDates({siteUrl, username, appPassword});
+  if (scheduled.complete) existingOnWordPress.dates.push(...scheduled.dates);
 }
 
 mkdirSync(outputDir, {recursive: true});
