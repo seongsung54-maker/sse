@@ -2609,6 +2609,39 @@ async function extendArticle({apiKey, model, title, html, 부족자수}) {
   return {추가, usage: extractUsage(data)};
 }
 
+async function findCreatedDraftAfterTimeout({siteUrl, username, appPassword, title, slug}) {
+  const credentials = wordpressCredentials(username, appPassword);
+  const query = new URLSearchParams({
+    context: "edit",
+    status: "draft",
+    slug: String(slug || ""),
+    per_page: "10",
+    _fields: "id,title,slug,status,date,date_gmt,content,featured_media,categories,excerpt",
+  });
+  const url = wordpressBaseUrl(siteUrl) + "/wp-json/wp/v2/posts?" + query.toString();
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const response = await wpFetch(url, {
+        headers: {Authorization: "Basic " + credentials, Accept: "application/json"},
+        signal: AbortSignal.timeout(5_000),
+      });
+      if (response.ok) {
+        const posts = await response.json();
+        const match = Array.isArray(posts)
+          ? posts.find((post) =>
+              String(post?.slug || "") === String(slug || "")
+              && titleKey(stripTags(post?.title?.raw || post?.title?.rendered || "")) === titleKey(title))
+          : null;
+        if (match) return match;
+      }
+    } catch {
+      // 확인 요청도 일시적으로 늦으면 다음 확인으로 넘어간다.
+    }
+    if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 1_500));
+  }
+  return null;
+}
+
 async function createDraftPost({siteUrl, username, appPassword, title, html, date, meta, featuredMediaId, selectedCategory, postStatus = "draft"}) {
   const credentials = wordpressCredentials(username, appPassword);
   const payload = {
@@ -2623,27 +2656,41 @@ async function createDraftPost({siteUrl, username, appPassword, title, html, dat
   const categoryIds = categoryIdsForPayload(selectedCategory);
   if (categoryIds.length > 0) payload.categories = categoryIds;
 
-  const response = await wpFetch(`${wordpressBaseUrl(siteUrl)}/wp-json/wp/v2/posts?context=edit`, {
-    method: "POST",
-    headers: {
-      Authorization: `Basic ${credentials}`,
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    },
-    body: JSON.stringify(payload),
-  });
+  let response;
+  try {
+    response = await wpFetch(wordpressBaseUrl(siteUrl) + "/wp-json/wp/v2/posts?context=edit", {
+      method: "POST",
+      headers: {
+        Authorization: "Basic " + credentials,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch (error) {
+    const message = String(error?.message || error);
+    if (message.startsWith("워드프레스 요청이 ") && message.endsWith("초 안에 끝나지 않았습니다")) {
+      try {
+        const recovered = await findCreatedDraftAfterTimeout({siteUrl, username, appPassword, title, slug: meta.slug});
+        if (recovered) return recovered;
+      } catch {
+        // 원래 저장 요청의 시간 초과를 그대로 보고한다.
+      }
+    }
+    throw error;
+  }
 
   const body = await response.text();
   let data;
   try {
     data = JSON.parse(body);
   } catch {
-    throw new Error(`워드프레스 응답을 해석하지 못함: ${body.slice(0, 200)}`);
+    throw new Error("워드프레스 응답을 해석하지 못함: " + body.slice(0, 200));
   }
 
   if (!response.ok) {
     const message = data.message || body.slice(0, 300);
-    throw new Error(`워드프레스 글 생성 실패: ${message}`);
+    throw new Error("워드프레스 글 생성 실패: " + message);
   }
 
   return data;
