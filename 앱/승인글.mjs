@@ -15,13 +15,14 @@ import {fileURLToPath} from "node:url";
 import {Worker} from "node:worker_threads";
 import {homedir} from "node:os";
 
-export const 버전 = "2026-12-15a";
+export const 버전 = "2026-12-15b";
 
-// Codex 도구 호출은 5분에 응답을 끊으므로, 한 글 Worker는 그 전에 종료 결과를 돌려준다.
-const ARTICLE_WORKER_TIMEOUT_SECONDS = 260;
-const ARTICLE_BATCH_CHUNK_SIZE = 2;
+// 글 한 편은 끝까지 확인한 뒤 다음 글을 시작한다.
+// 응답이 느린 날에도 공개 저장 결과를 잃지 않도록 최대 10분까지 기다린다.
+const ARTICLE_WORKER_TIMEOUT_SECONDS = 600;
+const ARTICLE_BATCH_CHUNK_SIZE = 1;
 const ARTICLE_MAX_HELD_RETRIES_PER_REQUEST = 3;
-const ARTICLE_LOCK_STALE_MS = 6 * 60 * 1000;
+const ARTICLE_LOCK_STALE_MS = 12 * 60 * 1000;
 
 const 여기 = dirname(fileURLToPath(import.meta.url));            // <임시>/앱
 const 프로그램폴더 = join(여기, "..", "99_절대_건들지마세요_프로그램파일");
@@ -573,7 +574,9 @@ async function 글만들기본체({작업폴더, 사이트 = 1, 개수 = 1, 날�
   const 실패 = 줄.filter((l) => /^\s*실패:/.test(l)).map((l) => l.trim());
   const 건너뜀 = 줄.filter((l) => /^\s*건너뜀:/.test(l)).map((l) => l.trim());
   const 보관알림 = 줄.filter((l) => /^\s*보관:/.test(l)).map((l) => l.trim());
-  const 뒤상태 = await 제목상태({작업폴더, 사이트, 워드프레스대조: false});
+  // 시간이 끝난 뒤에도 워드프레스가 저장을 끝냈을 수 있다.
+  // 이때 실제 사이트를 다시 대조해 다음 제목으로 안전하게 이어 간다.
+  const 뒤상태 = await 제목상태({작업폴더, 사이트, 워드프레스대조: r.종료코드 === 124});
   const 제목기록기준만든수 = Math.max(뒤상태.만든수 - 앞상태.만든수, 0);
   // 이번에 만든 글의 제목·발행 날짜·편집 링크 (프로그램이 남긴 last-run.json 에서)
   let 이번글 = [];
