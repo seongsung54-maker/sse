@@ -18,11 +18,11 @@ import {homedir} from "node:os";
 export const 버전 = "2026-12-15b";
 
 // 글 한 편은 끝까지 확인한 뒤 다음 글을 시작한다.
-// 응답이 느린 날에도 공개 저장 결과를 잃지 않도록 최대 10분까지 기다린다.
-const ARTICLE_WORKER_TIMEOUT_SECONDS = 600;
+// 도구 호출의 5분 상한 안에서 공개 저장 결과를 확인하도록 최대 270초까지 기다린다.
+const ARTICLE_WORKER_TIMEOUT_SECONDS = 270;
 const ARTICLE_BATCH_CHUNK_SIZE = 1;
 const ARTICLE_MAX_HELD_RETRIES_PER_REQUEST = 3;
-const ARTICLE_LOCK_STALE_MS = 12 * 60 * 1000;
+const ARTICLE_LOCK_STALE_MS = 7 * 60 * 1000;
 
 const 여기 = dirname(fileURLToPath(import.meta.url));            // <임시>/앱
 const 프로그램폴더 = join(여기, "..", "99_절대_건들지마세요_프로그램파일");
