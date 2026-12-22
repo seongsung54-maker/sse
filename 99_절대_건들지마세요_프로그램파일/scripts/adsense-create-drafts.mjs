@@ -534,13 +534,20 @@ function validateHeadingBodyOrder(html) {
 }
 
 function validateFinalCoreSection(html) {
-  const headings = [...String(html || "").matchAll(/<h([23])\b[^>]*>([\s\S]*?)<\/h\1>/gi)];
+  const source = String(html || "");
+  if (/이 글에서 기억할 핵심 포인트/i.test(stripTags(source))) throw new Error("기존 핵심 포인트 소제목이 남아 있음");
+  const headings = [...source.matchAll(/<h([23])\b[^>]*>([\s\S]*?)<\/h\1>/gi)];
   const finalHeading = headings.at(-1);
-  if (!finalHeading || Number(finalHeading[1]) !== 2 || stripTags(finalHeading[2]).trim() !== "이 글에서 기억할 핵심 포인트") throw new Error("마지막 h2가 '이 글에서 기억할 핵심 포인트'가 아님");
-  const tail = String(html).slice(finalHeading.index + finalHeading[0].length);
+  const tail = source.slice(finalHeading ? finalHeading.index + finalHeading[0].length : 0);
+  if (/<h[23]\b/i.test(tail) || /자주 묻는 질문|\bQ\.|\bA\./i.test(stripTags(tail))) throw new Error("마지막 핵심 한 줄에 소제목·FAQ·질문답변 형식은 쓸 수 없음");
   const paragraphs = [...tail.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)];
-  if (paragraphs.length < 1 || paragraphs.length > 2 || !paragraphs.every((x) => stripTags(x[1]).trim())) throw new Error("핵심 포인트 h2 아래에 1~2개의 설명 문단이 필요함");
-  if (/<h[23]\b/i.test(tail) || /자주 묻는 질문|\bQ\\.|\bA\\./i.test(stripTags(tail))) throw new Error("핵심 포인트 아래에 FAQ·질문답변 형식은 쓸 수 없음");
+  const finalParagraph = paragraphs.at(-1);
+  const finalText = normalizeSpaces(stripTags(finalParagraph?.[1] || ""));
+  if (!finalText) throw new Error("마지막 핵심 한 줄이 없음");
+  if (finalText.length < 30 || finalText.length > 180) throw new Error("마지막 핵심 한 줄의 길이가 조건과 다름");
+  if (/[?？]$/.test(finalText) || /자주 묻는 질문|\bQ\.|\bA\./i.test(finalText)) throw new Error("마지막 핵심 한 줄이 설명형 문장이 아님");
+  const afterFinal = tail.slice(finalParagraph.index + finalParagraph[0].length);
+  if (stripTags(afterFinal)) throw new Error("마지막 핵심 한 줄 뒤에 추가 내용이 있음");
 }
 
 function validateArticleHtml(html, title, {minChars = 0, focusKeyword = "", expectedImages = null} = {}) {
@@ -2333,8 +2340,7 @@ function removeEmptyHeadingSections(html) {
     const section = source.slice(block.index + block[0].length, next ? next.index : source.length);
     const text = stripTags(block[2]).replace(/\s+/g, " ").trim();
     const hasBody = /<(?:p|ul|figure|table)\b/i.test(section) && Boolean(stripTags(section));
-    const isFinalCore = text === "이 글에서 기억할 핵심 포인트";
-    if (!hasBody && !isFinalCore) {
+    if (!hasBody) {
       output += source.slice(cursor, block.index);
       cursor = block.index + block[0].length;
     }
@@ -2358,9 +2364,7 @@ function ensureHeadingBodies(html, title) {
     const hasBody = /<(?:p|ul|figure|table)\b/i.test(section) && Boolean(stripTags(section).trim());
     output += source.slice(cursor, start);
     if (!hasBody) {
-      const sentence = headingText === "이 글에서 기억할 핵심 포인트"
-        ? title + "를 살필 때는 앞에서 확인한 내용과 실제 쓰임을 함께 연결해 보는 것이 중요합니다."
-        : headingText + "은 " + title + "의 흐름을 이해할 때 먼저 짚어 볼 내용입니다.";
+      const sentence = headingText + "은 " + title + "의 흐름을 이해할 때 먼저 짚어 볼 내용입니다.";
       output += "\n\n" + summaryParagraphBlock(sentence);
     }
     cursor = start;
@@ -2368,31 +2372,27 @@ function ensureHeadingBodies(html, title) {
   return (output + source.slice(cursor)).trim();
 }
 
-function removeEarlierCoreHeadings(html) {
-  const source = String(html || "");
-  const pattern = /<!--\s*wp:heading(?:\s+\{[^}]*\})?\s*-->\s*<h2\b[^>]*>\s*이 글에서 기억할 핵심 포인트\s*<\/h2>\s*<!--\s*\/wp:heading\s*-->/gi;
-  const blocks = [...source.matchAll(pattern)];
-  if (blocks.length <= 1) return source;
-  let seen = 0;
-  return source.replace(pattern, (block) => {
-    seen += 1;
-    return seen < blocks.length ? "" : block;
-  });
+function fallbackCoreSentence(title, focusKeyword = "") {
+  const topic = compactKoreanPhrase(title);
+  const keywordPart = focusKeyword ? " " + focusKeyword + "와" : "";
+  return "이 글의 핵심은 " + topic + "의 특징을" + keywordPart + " 실제 쓰임에 연결해 살피는 데 있습니다.";
 }
 
-function keepFinalCoreSectionCompact(html) {
-  const source = String(html || "");
-  const headings = [...source.matchAll(/<h2\b[^>]*>([\s\S]*?)<\/h2>/gi)];
-  const finalHeading = headings.at(-1);
-  if (!finalHeading || stripTags(finalHeading[1]).replace(/\s+/g, " ").trim() !== "이 글에서 기억할 핵심 포인트") return source;
-  const headEnd = finalHeading.index + finalHeading[0].length;
-  const before = source.slice(0, finalHeading.index);
-  let tail = source.slice(headEnd);
-  const blocks = [...tail.matchAll(/<!--\s*wp:paragraph\s*-->\s*<p\b[^>]*>[\s\S]*?<\/p>\s*<!--\s*\/wp:paragraph\s*-->/gi)];
-  if (blocks.length <= 2) return source;
-  const extra = blocks.slice(2).map((block) => block[0]);
-  for (const block of extra) tail = tail.replace(block, "");
-  return (before.trim() + "\n\n" + extra.join("\n\n") + "\n\n" + source.slice(finalHeading.index, headEnd) + tail).trim();
+function replaceFinalCoreSection(html, title, focusKeyword = "") {
+  let source = String(html || "");
+  const oldCorePattern = /<!--\s*wp:heading(?:\s+\{[^}]*\})?\s*-->\s*<h2\b[^>]*>\s*이 글에서 기억할 핵심 포인트\s*<\/h2>\s*<!--\s*\/wp:heading\s*-->/gi;
+  const oldCoreBlocks = [...source.matchAll(oldCorePattern)];
+  if (oldCoreBlocks.length > 0) {
+    const finalOldCore = oldCoreBlocks.at(-1);
+    source = source.slice(0, finalOldCore.index).trim();
+  }
+  const terminalParagraphs = [...source.matchAll(/<!--\s*wp:paragraph\s*-->\s*<p\b[^>]*>([\s\S]*?)<\/p>\s*<!--\s*\/wp:paragraph\s*-->/gi)];
+  const terminal = terminalParagraphs.at(-1);
+  const terminalText = normalizeSpaces(stripTags(terminal?.[1] || ""));
+  const validTerminal = terminalText && terminalText.length >= 30 && terminalText.length <= 180 && !/[?？]$/.test(terminalText) && !/자주 묻는 질문|\bQ\.|\bA\./i.test(terminalText);
+  const sentence = validTerminal ? terminalText : fallbackCoreSentence(title, focusKeyword);
+  if (terminal) source = source.slice(0, terminal.index).trim();
+  return source + "\n\n" + summaryParagraphBlock(sentence);
 }
 
 function repairDraftCandidate(html, title, focusKeyword = "") {
@@ -2427,30 +2427,11 @@ function repairDraftCandidate(html, title, focusKeyword = "") {
       return block;
     },
   );
-  const headings = [...repaired.matchAll(/<h[23]\b[^>]*>([\s\S]*?)<\/h[23]>/gi)];
-  const finalHeading = headings.at(-1);
-  if (finalHeading) {
-    const finalText = stripTags(finalHeading[1]).replace(/\s+/g, " ").trim();
-    if (finalText !== "이 글에서 기억할 핵심 포인트" || !/^<h2\b/i.test(finalHeading[0])) {
-      const tag = /^<h([23])\b/i.exec(finalHeading[0])?.[1] || "2";
-      repaired = repaired.slice(0, finalHeading.index) + "<h2>이 글에서 기억할 핵심 포인트</h2>" + repaired.slice(finalHeading.index + finalHeading[0].length);
-    }
-  } else {
-    repaired += "\n\n<!-- wp:heading -->\n<h2>이 글에서 기억할 핵심 포인트</h2>\n<!-- /wp:heading -->\n\n<!-- wp:paragraph -->\n<p>" + escapeHtml(title) + "를 이해할 때는 변화의 흐름과 오늘의 생활에 이어진 의미를 함께 살피는 것이 중요합니다.</p>\n<!-- /wp:paragraph -->";
-  }
+  repaired = replaceFinalCoreSection(repaired, title, focusKeyword);
   repaired = removeEmptyHeadingSections(repaired);
   repaired = ensureHeadingBodies(repaired, title);
   repaired = normalizeArticleHtml(repaired, title);
-  repaired = removeEarlierCoreHeadings(repaired);
-  repaired = keepFinalCoreSectionCompact(repaired);
-  const normalizedHeadings = [...repaired.matchAll(/<h([23])\b[^>]*>([\s\S]*?)<\/h\1>/gi)];
-  const normalizedFinal = normalizedHeadings.at(-1);
-  if (normalizedFinal && Number(normalizedFinal[1]) === 2 && stripTags(normalizedFinal[2]).trim() === "이 글에서 기억할 핵심 포인트") {
-    const tail = repaired.slice(normalizedFinal.index + normalizedFinal[0].length);
-    if (!/<p\b[^>]*>[\s\S]*?<\/p>/i.test(tail)) {
-      repaired += "\n\n" + summaryParagraphBlock(title + "의 핵심은 원리와 실제 쓰임을 함께 연결해 살피는 데 있습니다.");
-    }
-  }
+  repaired = replaceFinalCoreSection(repaired, title, focusKeyword);
   return repaired.trim();
 }
 
@@ -2487,7 +2468,7 @@ async function generateArticle({apiKey, model, title, minChars, 키워드 = "", 
     "- 요약글에는 왜, 어떻게, 할까요, 이유는, 이러한 경우에는 중 하나 이상의 친근한 표현을 자연스럽게 포함한다.",
     "- 중간에는 번호 목록을 쓰지 않는다. 단계별 설명이 필요하면 각 단계를 독립된 문단으로 풀어 쓴다.",
     "- 모든 h2·h3 소제목 바로 뒤에는 다음 소제목 전까지 설명 문단, 목록 또는 표가 반드시 하나 이상 있어야 한다. 소제목만 연달아 쓰지 않는다.",
-    "- 마지막 h2는 반드시 정확히 '이 글에서 기억할 핵심 포인트'로 쓴다. 그 뒤에는 1~2개의 설명 문단만 두고, 그 뒤에 다른 소제목·FAQ·질문답변을 쓰지 않는다.",
+    "- 마지막에는 h2·h3 소제목 없이 제목과 본문 내용을 정리한 핵심 한 문장만 p 블록으로 쓴다. 질문형·FAQ·질문답변 형식이나 새 정보는 쓰지 않는다.",
     "- 제목은 출력하지 않고, 요약글부터 본문으로 출력",
     "- 첫 h2는 제목과 다른 문구로 작성",
     "- 본문 전체를 워드프레스 블록 주석으로 감싼 HTML로 출력",
