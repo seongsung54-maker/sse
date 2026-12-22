@@ -19,6 +19,8 @@ export const 버전 = "2026-12-15a";
 
 // Codex 도구 호출은 5분에 응답을 끊으므로, 한 글 Worker는 그 전에 종료 결과를 돌려준다.
 const ARTICLE_WORKER_TIMEOUT_SECONDS = 260;
+const ARTICLE_BATCH_CHUNK_SIZE = 2;
+const ARTICLE_MAX_HELD_RETRIES_PER_REQUEST = 3;
 const ARTICLE_LOCK_STALE_MS = 6 * 60 * 1000;
 
 const 여기 = dirname(fileURLToPath(import.meta.url));            // <임시>/앱
@@ -465,7 +467,54 @@ export async function 잠금으로({작업폴더, 이름, 일}) {
 
 export async function 글만들기(옵션 = {}) {
   if (!옵션.작업폴더) throw new Error("작업폴더 가 필요합니다");
-  return 잠금으로({작업폴더: 옵션.작업폴더, 이름: `승인글-사이트${Number(옵션.사이트) || 1}`, 일: () => 글만들기본체(옵션)});
+  return 잠금으로({
+    작업폴더: 옵션.작업폴더,
+    이름: "승인글-사이트" + (Number(옵션.사이트) || 1),
+    일: async () => {
+      const target = Math.max(1, Math.floor(Number(옵션.개수) || 1));
+      if (target <= ARTICLE_BATCH_CHUNK_SIZE) return 글만들기본체(옵션);
+      const merged = {이번에만든수: 0, 돈: [], 완료: [], 실패: [], 건너뜀: [], 보관: [], 이번글: []};
+      let last = null;
+      let remaining = target;
+      let heldRetries = 0;
+      let chunkAttempts = 0;
+      while (remaining > 0 && chunkAttempts < target + ARTICLE_MAX_HELD_RETRIES_PER_REQUEST) {
+        chunkAttempts += 1;
+        const part = await 글만들기본체({...옵션, 개수: Math.min(ARTICLE_BATCH_CHUNK_SIZE, remaining)});
+        last = part;
+        const gained = Math.max(0, Number(part.이번에만든수 || 0), Array.isArray(part.이번글) ? part.이번글.length : 0);
+        merged.이번에만든수 += gained;
+        merged.돈.push(...(part.돈 || []));
+        merged.완료.push(...(part.완료 || []));
+        merged.실패.push(...(part.실패 || []));
+        merged.건너뜀.push(...(part.건너뜀 || []));
+        merged.보관.push(...(part.보관 || []));
+        merged.이번글.push(...(part.이번글 || []));
+        if (gained > 0) {
+          remaining = Math.max(0, remaining - gained);
+          heldRetries = 0;
+          continue;
+        }
+        if (part.결과 === "실패" && (part.보관 || []).length > 0 && heldRetries < ARTICLE_MAX_HELD_RETRIES_PER_REQUEST) {
+          heldRetries += 1;
+          continue;
+        }
+        break;
+      }
+      if (!last) return 글만들기본체(옵션);
+      return {
+        ...last,
+        결과: remaining === 0 ? "됨" : last.결과,
+        이번에만든수: merged.이번에만든수,
+        돈: merged.돈,
+        완료: merged.완료,
+        실패: merged.실패,
+        건너뜀: merged.건너뜀,
+        보관: [...new Set(merged.보관)],
+        이번글: merged.이번글,
+      };
+    },
+  });
 }
 
 async function 글만들기본체({작업폴더, 사이트 = 1, 개수 = 1, 날짜모드 = "", 시작날짜 = "", 무작위일수 = 0, 시간간격 = 0, 하루개수 = 0, 최소간격시간 = 0, 시작시각 = "", 간격분 = 0, 공개발행 = false, 날짜순번 = null, 고정시각 = ""}) {
@@ -508,7 +557,9 @@ async function 글만들기본체({작업폴더, 사이트 = 1, 개수 = 1, 날�
       const kst = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
       오늘만든 = 원장.글.filter((g) => Number(g.site) === Number(사이트) && new Date(new Date(g.때).getTime() + 9 * 3600 * 1000).toISOString().slice(0, 10) === kst).length;
     } catch {}
-    if (오늘만든 > 0) argv.push(`--date-offset=${오늘만든}`);
+    const 지정순번 = Number.isFinite(Number(날짜순번)) ? Math.max(0, Math.floor(Number(날짜순번))) : null;
+    if (지정순번 !== null) argv.push("--date-offset=" + 지정순번);
+    else if (오늘만든 > 0) argv.push("--date-offset=" + 오늘만든);
   }
   const 실행기록파일 = join(결과폴더(작업폴더), `site-${String(사이트).padStart(2, "0")}`, "last-run.json");
   let 실행전기록 = "";
