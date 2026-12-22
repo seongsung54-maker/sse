@@ -19,7 +19,7 @@ const BROWSER_UA =
 
 // 사이트별로 '이 사이트는 ?rest_route= 로 가야 한다'를 기억한다 (origin 기준)
 const preferRestRoute = new Set();
-const DEFAULT_WP_REQUEST_TIMEOUT_MS = 30_000;
+const DEFAULT_WP_REQUEST_TIMEOUT_MS = 60_000;
 
 function originOf(url) {
   try {
