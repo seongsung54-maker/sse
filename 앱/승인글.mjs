@@ -15,7 +15,7 @@ import {fileURLToPath} from "node:url";
 import {Worker} from "node:worker_threads";
 import {homedir} from "node:os";
 
-export const 버전 = "2026-12-15b";
+export const 버전 = "2026-12-22a";
 
 // 글 한 편은 끝까지 확인한 뒤 다음 글을 시작한다.
 // 도구 호출의 5분 상한 안에서 공개 저장 결과를 확인하도록 최대 270초까지 기다린다.
