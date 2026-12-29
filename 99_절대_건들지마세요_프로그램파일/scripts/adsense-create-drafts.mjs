@@ -2051,7 +2051,8 @@ async function generateApprovalSummary({apiKey, model, title, keyword, site = 0,
   const previousEndings = recentSummaryEndings(recentSummaries);
   let lastError = "";
   let previousCandidate = "";
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
+  // 요약글 내부에서 세 번 더 생성하지 않고 전체 원고 수정·재검증 순환에 실패 원인을 넘긴다.
+  for (let attempt = 1; attempt <= 1; attempt += 1) {
     const response = await openAiFetch(openAiResponsesUrl(), {
       method: "POST",
       headers: {Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json"},
