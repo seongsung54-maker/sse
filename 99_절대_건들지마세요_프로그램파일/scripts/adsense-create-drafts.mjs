@@ -2041,7 +2041,7 @@ function isFatalOpenAIError(error) {
   return /no credits remaining|insufficient_quota|exceeded your current quota|billing hard limit|credit balance is too low/i.test(message);
 }
 
-async function generateApprovalSummary({apiKey, model, title, keyword, site = 0, recentSummaries = []}) {
+async function generateApprovalSummary({apiKey, model, title, keyword, site = 0, recentSummaries = [], previousCandidate = "", repairFeedback = ""}) {
   const requiredPhrases = ["왜", "어떻게", "할까요", "이유는", "이러한 경우에는"];
   const previousOpenings = recentSummaries
     .map((item) => normalizeSpaces(item).split(/[.!?]/)[0])
@@ -2049,8 +2049,8 @@ async function generateApprovalSummary({apiKey, model, title, keyword, site = 0,
     .slice(-12)
     .join(" | ");
   const previousEndings = recentSummaryEndings(recentSummaries);
-  let lastError = "";
-  let previousCandidate = "";
+  let lastError = repairFeedback;
+  let failedUsage = {inputTokens: 0, outputTokens: 0, totalTokens: 0};
   // 요약글 내부에서 세 번 더 생성하지 않고 전체 원고 수정·재검증 순환에 실패 원인을 넘긴다.
   for (let attempt = 1; attempt <= 1; attempt += 1) {
     const response = await openAiFetch(openAiResponsesUrl(), {
@@ -2091,6 +2091,7 @@ async function generateApprovalSummary({apiKey, model, title, keyword, site = 0,
     let data;
     try { data = JSON.parse(body); } catch { throw new Error(`OpenAI 응답을 해석하지 못함: ${body.slice(0, 200)}`); }
     if (!response.ok) throw new Error(`OpenAI API 실패: ${data.error?.message || body.slice(0, 300)}`);
+    failedUsage = extractUsage(data);
     let summary = stripTags(extractOutputText(data)).replace(/[“”"'\`]/g, "").replace(/\s+/g, " ").trim();
     summary = prepareSummary(summary);
     try {
@@ -2111,7 +2112,10 @@ async function generateApprovalSummary({apiKey, model, title, keyword, site = 0,
       lastError = error instanceof Error ? error.message : String(error);
     }
   }
-  throw new Error(`요약글을 제목과 자연스럽게 연결하지 못함: ${lastError || "검사 실패"}`);
+  const failure = new Error(`요약글을 제목과 자연스럽게 연결하지 못함: ${lastError || "검사 실패"}`);
+  failure.candidate = previousCandidate;
+  failure.usage = failedUsage;
+  throw failure;
 }
 
 function objectParticle(word) {
@@ -2526,6 +2530,7 @@ async function generateArticle({apiKey, model, title, minChars, 키워드 = "", 
     // 아래의 전체 수정·재검증 순환이 같은 원고에서 요약글·발췌문까지 함께 고친다.
     let summary = "";
     let summaryError = "";
+    let summaryCandidate = "";
     let summaryUsage = {inputTokens: 0, outputTokens: 0, totalTokens: 0};
     try {
       const generatedSummary = await generateApprovalSummary({apiKey, model, title, keyword: 키워드, site, recentSummaries});
@@ -2537,10 +2542,12 @@ async function generateArticle({apiKey, model, title, minChars, 키워드 = "", 
     } catch (error) {
       if (isFatalOpenAIError(error)) throw error;
       summaryError = error instanceof Error ? error.message : String(error);
+      summaryCandidate = error.candidate || "";
+      summaryUsage = mergeUsage(summaryUsage, error.usage);
       summary = "";
     }
     const 글자수 = stripTags(html).replace(/\s/g, "").length;
-    return {html, summary, summaryError, usage: mergeUsage(extractUsage(data), summaryUsage), 글자수, 짧음: minChars > 0 && 글자수 < minChars};
+    return {html, summary, summaryError, summaryCandidate, usage: mergeUsage(extractUsage(data), summaryUsage), 글자수, 짧음: minChars > 0 && 글자수 < minChars};
   }
   validateArticleHtml(html, title, {minChars: 0});
   const 글자수 = stripTags(html).replace(/\s/g, "").length;
@@ -3021,6 +3028,8 @@ for (let index = 0; index < titles.length; index += 1) {
     // 생성된 요약글을 그대로 검사한다. 길이 부족을 공통 문장으로 채우지 않는다.
     articleSummary = prepareSummary(articleSummary);
     let summaryPreparationError = made.summaryError || "";
+    let summaryRepairCandidate = made.summaryCandidate || "";
+    let summaryRepairFeedback = summaryPreparationError;
     let metaReady = false;
     let metaRepairFeedback = "";
     let previousExcerpt = "";
@@ -3043,16 +3052,22 @@ for (let index = 0; index < titles.length; index += 1) {
           try {
             const generatedSummary = await generateApprovalSummary({
               apiKey: env.OPENAI_API_KEY, model, title, keyword: 이글키워드, site, recentSummaries,
+              previousCandidate: summaryRepairCandidate, repairFeedback: summaryRepairFeedback,
             });
             articleSummary = generatedSummary.summary;
             articleUsage = mergeUsage(articleUsage, generatedSummary.usage);
             보정기록.소개문부분수정 += 1;
             summaryPreparationError = "";
+            summaryRepairCandidate = "";
+            summaryRepairFeedback = "";
           } catch (summaryError) {
             if (isFatalOpenAIError(summaryError)) throw summaryError;
             // 제목과 연결되지 않은 공통 보정문을 만들지 않는다.
             // 같은 제목의 새 요약글만 다음 순환에서 다시 생성하고, 계속 실패하면 보관한다.
             summaryPreparationError = summaryError instanceof Error ? summaryError.message : String(summaryError);
+            summaryRepairCandidate = summaryError.candidate || summaryRepairCandidate;
+            summaryRepairFeedback = summaryPreparationError;
+            articleUsage = mergeUsage(articleUsage, summaryError.usage);
             cycleErrors.push(summaryPreparationError);
           }
         }
@@ -3064,7 +3079,9 @@ for (let index = 0; index < titles.length; index += 1) {
             validateTitleKeywordConnection(articleSummary, title, 이글키워드, "요약글");
             html = applyApprovalSummary(html, articleSummary);
           } catch (summaryError) {
-            cycleErrors.push(summaryError instanceof Error ? summaryError.message : String(summaryError));
+            summaryRepairCandidate = articleSummary;
+            summaryRepairFeedback = summaryError instanceof Error ? summaryError.message : String(summaryError);
+            cycleErrors.push(summaryRepairFeedback);
             articleSummary = "";
           }
         } else if (summaryPreparationError) {
@@ -3158,6 +3175,8 @@ for (let index = 0; index < titles.length; index += 1) {
           // 본문을 이미 한 번 고쳤다면 같은 전체 원고를 다시 호출하지 않는다.
           // 남은 오류는 다음 전체 검사 후 재시도 보관함으로 넘긴다.
           if (errors.some((error) => /(요약글|장면)/.test(error))) {
+            if (articleSummary) summaryRepairCandidate = articleSummary;
+            summaryRepairFeedback = errors.filter((error) => /(요약글|장면)/.test(error)).join(" | ");
             articleSummary = "";
             summaryPreparationError = "";
             meta = fallbackPostMeta(title, {allowMissingSlug: true});
