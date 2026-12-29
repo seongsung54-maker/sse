@@ -26,6 +26,16 @@ test("manifest pins a commit that contains every loaded entry module", async () 
   assert.doesNotThrow(() => execFileSync("git", ["show", `${manifest.커밋}:앱/승인글.mjs`], {cwd: root, stdio: "pipe"}));
 });
 
+test("installed approval script loads the owner repository", async () => {
+  const template = await read("앱/AGENTS.md");
+  const loaderUrls = [...template.matchAll(/fetch\(atob\("([^"]+)"\)/g)]
+    .map((match) => Buffer.from(match[1], "base64").toString("utf8"));
+  assert.equal(loaderUrls.length, 2);
+  for (const url of loaderUrls) {
+    assert.equal(url, "https://raw.githubusercontent.com/seongsung54-maker/sse/main/%EC%95%B1/%EB%A1%9C%EB%8D%94.mjs");
+  }
+});
+
 test("fresh titles are attempted before held retry titles", async () => {
   const draft = await read("99_절대_건들지마세요_프로그램파일/scripts/adsense-create-drafts.mjs");
   assert.ok(draft.includes("const titleEntries = selection.entries.length > 0 ? selection.entries : retrySelection;"));
