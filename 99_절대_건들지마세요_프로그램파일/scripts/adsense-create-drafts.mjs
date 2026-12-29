@@ -2051,8 +2051,8 @@ async function generateApprovalSummary({apiKey, model, title, keyword, site = 0,
   const previousEndings = recentSummaryEndings(recentSummaries);
   let lastError = repairFeedback;
   let failedUsage = {inputTokens: 0, outputTokens: 0, totalTokens: 0};
-  // 요약글 내부에서 세 번 더 생성하지 않고 전체 원고 수정·재검증 순환에 실패 원인을 넘긴다.
-  for (let attempt = 1; attempt <= 1; attempt += 1) {
+  // 첫 결과가 짧으면 같은 장면과 정보를 살려 한 번만 바로 수정한다.
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
     const response = await openAiFetch(openAiResponsesUrl(), {
       method: "POST",
       headers: {Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json"},
@@ -2063,7 +2063,7 @@ async function generateApprovalSummary({apiKey, model, title, keyword, site = 0,
           {role: "user", content: [
             `글 제목: ${title}`,
             `메인키워드: ${keyword}`,
-            "공백 포함 150자 안팎, 반드시 140~160자인 한국어 요약글을 작성한다. 완성 뒤 공백까지 세어 범위를 확인하고 요약글만 출력한다.",
+            "공백 포함 반드시 140~160자인 한국어 요약글을 작성한다. 3문장으로 쓰되 각 문장에 제목과 관련된 구체적인 정보를 담고, 합계는 150자 안팎으로 맞춘다. 완성 뒤 공백까지 세어 범위를 확인하고 요약글만 출력한다.",
             "제목의 구체적인 대상·상황·관계에 맞는 생활 장면을 새로 고른다. 아래 참고 장면을 그대로 복사하지 않는다.",
             `생활 장면 참고: ${situationForTitle(title, site, recentSummaries)}`,
             "첫 문장은 제목 문구나 제목 앞부분을 그대로 풀어 쓰지 않는다.",
@@ -2091,7 +2091,7 @@ async function generateApprovalSummary({apiKey, model, title, keyword, site = 0,
     let data;
     try { data = JSON.parse(body); } catch { throw new Error(`OpenAI 응답을 해석하지 못함: ${body.slice(0, 200)}`); }
     if (!response.ok) throw new Error(`OpenAI API 실패: ${data.error?.message || body.slice(0, 300)}`);
-    failedUsage = extractUsage(data);
+    failedUsage = mergeUsage(failedUsage, extractUsage(data));
     let summary = stripTags(extractOutputText(data)).replace(/[“”"'\`]/g, "").replace(/\s+/g, " ").trim();
     summary = prepareSummary(summary);
     try {
@@ -2105,7 +2105,7 @@ async function generateApprovalSummary({apiKey, model, title, keyword, site = 0,
       validateSummarySpecificity(summary, {title, focusKeyword: keyword, recentSummaries});
       const review = await reviewApprovalSummary({apiKey, model, title, keyword, site, summary});
       if (!review.pass) throw new Error(`요약글 의미 연결 검사 실패: ${review.reasons.join(", ") || "제목과의 연결이 약함"}`);
-      return {summary, usage: mergeUsage(extractUsage(data), review.usage)};
+      return {summary, usage: mergeUsage(failedUsage, review.usage)};
     } catch (error) {
       if (isFatalOpenAIError(error)) throw error;
       previousCandidate = summary;
