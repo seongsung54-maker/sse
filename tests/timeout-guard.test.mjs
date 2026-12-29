@@ -8,7 +8,7 @@ const read = (file) => readFile(join(root, file), "utf8");
 
 test("article worker returns before the Codex transport limit", async () => {
   const source = await read("앱/승인글.mjs");
-  assert.match(source, /ARTICLE_WORKER_TIMEOUT_SECONDS\s*=\s*180/);
+  assert.match(source, /ARTICLE_WORKER_TIMEOUT_SECONDS\s*=\s*270/);
   assert.match(source, /시간초:\s*ARTICLE_WORKER_TIMEOUT_SECONDS/);
 });
 
@@ -28,5 +28,5 @@ test("manifest pins a commit that contains every loaded entry module", async () 
 
 test("fresh titles are attempted before held retry titles", async () => {
   const draft = await read("99_절대_건들지마세요_프로그램파일/scripts/adsense-create-drafts.mjs");
-  assert.ok(draft.includes("const titleEntries = selection.entries.length > 0 ? selection.entries : retryEntries;"));
+  assert.ok(draft.includes("const titleEntries = selection.entries.length > 0 ? selection.entries : retrySelection;"));
 });

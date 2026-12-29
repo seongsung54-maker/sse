@@ -9,6 +9,7 @@ import {keysGuideMessage, requireLicense} from "./lib/env.mjs";
 import {wpFetch} from "./lib/wp.mjs";
 import {돈줄, 예산상태, 원장기록, 진행표시, 천단위, 퍼센트, 퍼센트문구} from "./lib/usage.mjs";
 import {appendRetryEntries} from "./lib/candidate-queue.mjs";
+import {prepareSummary, recentSummaryEndings, validateSummaryDistinctness, validateSiteVoice, validateArticleVoice} from "./lib/summary-quality.mjs";
 
 const programRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 // 앱 판은 MAKEIT_PROJECT_ROOT 로 수강생 작업 폴더를 넘긴다 (lib/env.mjs 와 같은 규칙)
@@ -44,7 +45,7 @@ function siteVoiceGuide(site) {
   const voices = {
     1: "화자: 일상 물건의 뒷이야기를 들려주는 사람. 친근한 해요체를 주로 쓰고, 익숙한 물건·장면에서 호기심을 시작한다. 확인할 수 없는 개인 경험은 꾸며내지 않는다.",
     2: "화자: 밤하늘을 함께 올려다보는 관측 동행자. 친근한 해요체를 주로 쓰고, 관찰 장면과 가벼운 질문으로 별자리를 찾는 방법을 안내한다.",
-    3: "화자: 농장 현장을 아는 실용 안내자. 담백한 합쇼체를 주로 쓰고, 수치·조건·점검 순서를 짧고 분명하게 제시한다. 친근한 말투는 도입과 주의 문장에만 가볍게 쓴다.",
+    3: "화자: 농장 현장을 아는 실용 안내자. 요약글·본문·발췌문 모두 담백한 합쇼체로 쓰고, 수치·조건·점검 순서를 짧고 분명하게 제시한다. 해요체를 섞지 않는다.",
     4: "화자: 집단 안의 내 행동을 차분히 돌아보게 하는 해설자. 합쇼체와 해요체를 섞되, 일상 상황 뒤에 생각할 질문을 연결한다.",
     5: "화자: 주변 생물을 관찰하고 기록하는 사람. 관찰 장면에서 시작해 사실을 설명하고, 기록이 왜 필요한지 차분한 해설과 친근한 질문으로 잇는다.",
     6: "화자: 덴마크를 함께 여행하며 공간과 문화를 들려주는 동행자. 친근한 해요체를 주로 쓰고, 역·이동·거리의 장면에서 이야기를 시작한다.",
@@ -367,6 +368,10 @@ function validateApprovalSummaryMatch(html, summary, focusKeyword) {
   if (focusKeyword && !bodySummary.includes(focusKeyword)) throw new Error("요약글에 메인키워드가 없음");
 }
 
+function articleTextWithoutSummary(html) {
+  return stripTags(String(html || "").replace(/<p\b[^>]*>[\s\S]*?<\/p>/i, ""));
+}
+
 function titleContentKeywords(title, focusKeyword) {
   const excluded = new Set(["알아본다", "살펴본다", "정리한다", "과정", "원리", "방법", "이야기", "정보"]);
   return normalizeSpaces(title)
@@ -477,28 +482,6 @@ function validateHumanVoice(text, label) {
   if (/(빽빽|빼곡)/u.test(normalized)) {
     throw new Error(`${label}에 반복적으로 쓰이는 표현이 있음`);
   }
-}
-
-function repairExcerptVoice(excerpt, title) {
-  let repaired = normalizeSpaces(String(excerpt || ""))
-    .replace(/(?:자연스럽게|쉽게)\s*(?:알아|살펴|정리)(?:보)?(?:겠습니다|봅니다|볼게요|봐요|해봅니다|해볼게요)/gu, "들여다봅니다");
-  if ([...repaired].length < 100) {
-    const shortTopic = titleContentKeywords(title, "").slice(0, 2).join(" ") || "제목의 핵심 기술";
-    for (const addition of [` ${shortTopic}의 원리와 변화도 함께 살펴봅니다.`, " 이 글에서 핵심 원리와 변화를 살펴봅니다."]) {
-      if ([...repaired].length < 100 && [...repaired + addition].length <= 140) repaired += addition;
-    }
-  }
-  return repaired;
-}
-
-function buildExcerptFromSummaryScene(summary, title, focusKeyword) {
-  const source = normalizeSpaces(stripTags(summary));
-  const sceneAnchor = source.slice(0, Math.min(28, source.length)).trim();
-  const topic = titleContentKeywords(title, focusKeyword).slice(0, 3).join(" ") || "제목의 핵심 내용";
-  let excerpt = `${sceneAnchor} ${focusKeyword}를 통해 ${topic}의 원리와 변화, 오늘의 쓰임을 함께 살펴봅니다.`;
-  if ([...excerpt].length < 100) excerpt += " 처음 보는 내용도 흐름을 따라가면 이해하기 어렵지 않아요.";
-  if ([...excerpt].length > 140) excerpt = excerpt.slice(0, 140).trim();
-  return {sceneAnchor, excerpt};
 }
 
 function validateExcerptSituationMatch(summary, meta) {
@@ -646,7 +629,7 @@ function validateArticleHtml(html, title, {minChars = 0, focusKeyword = "", expe
   validateImageBlocks(html, {expectedCount: expectedImages});
 }
 
-function collectFullDraftErrors(html, title, {minChars = 0, focusKeyword = "", expectedImages = null, summary = "", meta = null} = {}) {
+function collectFullDraftErrors(html, title, {minChars = 0, focusKeyword = "", expectedImages = null, summary = "", meta = null, site = 0, recentSummaries = []} = {}) {
   const errors = [];
   const check = (fn) => {
     try { fn(); } catch (error) {
@@ -656,17 +639,19 @@ function collectFullDraftErrors(html, title, {minChars = 0, focusKeyword = "", e
   };
   // 한 번의 전체 검사에서 본문·요약글·발췌문·슬러그 관련 조건을 모두 확인한다.
   check(() => validateArticleHtml(html, title, {minChars, focusKeyword, expectedImages}));
+  check(() => validateArticleVoice(articleTextWithoutSummary(html), site));
   if (!normalizeSpaces(summary)) {
     errors.push("요약글을 만들지 못함");
   } else {
     check(() => validateApprovalSummaryMatch(html, summary, focusKeyword));
-    check(() => validateApprovalSummaryStyle(summary, {title}));
-    check(() => validateSummarySpecificity(summary, {title, focusKeyword}));
+    check(() => validateApprovalSummaryStyle(summary, {title, site, recentSummaries}));
+    check(() => validateSummarySpecificity(summary, {title, focusKeyword, recentSummaries}));
   }
   if (!normalizeSpaces(meta?.excerpt || "")) {
     errors.push("워드프레스 발췌문을 만들지 못함");
   } else {
     check(() => validateExcerpt(meta.excerpt, focusKeyword, title));
+    check(() => validateSiteVoice(meta.excerpt, site, "발췌문"));
     if (summary) check(() => validateExcerptSituationMatch(summary, meta));
   }
   if (!normalizeSpaces(meta?.slug || "")) {
@@ -1318,7 +1303,7 @@ function ensureMetaDefaults(meta, title, {allowMissingSlug = false} = {}) {
   if (!slug && !allowMissingSlug) {
     throw new Error("제목 내용을 설명하는 영문 슬러그를 만들지 못함");
   }
-  const excerpt = normalizeSpaces(meta?.excerpt || `${title}에 대해 핵심 개념과 확인할 점을 정리한 글입니다.`).slice(0, 180);
+  const excerpt = normalizeSpaces(meta?.excerpt || "").slice(0, 180);
   const categoryHint = normalizeSpaces(meta?.categoryHint || focusKeyword).slice(0, 40) || focusKeyword;
   const featuredImageAlt = ensureKeywordInAlt(meta?.featuredImageAlt, focusKeyword, title);
   const featuredImageCaption = normalizeSpaces(meta?.featuredImageCaption || `${focusKeyword}의 핵심 내용을 시각적으로 정리한 이미지입니다.`).slice(0, 140);
@@ -1711,7 +1696,7 @@ async function fetchWordPressCategories({siteUrl, username, appPassword}) {
   return collected;
 }
 
-async function generatePostMeta({apiKey, model, title, 고정키워드 = "", site = 0, summary = ""}) {
+async function generatePostMeta({apiKey, model, title, 고정키워드 = "", site = 0, summary = "", previousExcerpt = "", repairFeedback = ""}) {
   const systemPrompt = [
     "너는 한국어 글 제목을 보고 워드프레스 발행 메타를 만드는 편집자다.",
     "반드시 JSON 객체만 출력한다. 설명, 코드블록, 마크다운은 출력하지 않는다.",
@@ -1720,7 +1705,7 @@ async function generatePostMeta({apiKey, model, title, 고정키워드 = "", sit
     "focusKeyword는 제목에서 가장 중요한 한국어 대표키워드 1개 또는 짧은 키워드구여야 한다.",
     "categoryHint는 글을 넣을 워드프레스 카테고리를 고르기 위한 한국어 주제 힌트여야 한다.",
     "imageScene은 대표이미지로 그릴 장면을 영어로 1~2문장 묘사한 것이어야 한다. 사물·상황·분위기만 쓰고, 글자·간판·문서·화면·책 등 읽을 수 있는 텍스트가 나올 만한 장면은 피한다. 사람 얼굴은 넣지 않는다.",
-    "excerpt는 워드프레스 발췌문이다. 딱딱한 설명문이 아니라 일상에서 떠올릴 수 있는 장면으로 시작하는 자연스러운 해요체 한국어 문장으로 작성한다.",
+    "excerpt는 워드프레스 발췌문이다. 일상에서 떠올릴 수 있는 장면으로 시작하고, 본문·요약글과 같은 사이트별 화자 말투와 종결어미로 작성한다.",
     "sceneAnchor는 요약글 첫 문장에 실제로 있는 2~24자의 짧은 상황 장면 표현이다. excerpt에는 sceneAnchor를 그대로 포함해 두 문장이 같은 장면에서 출발하게 한다.",
   ].join("\n");
 
@@ -1729,6 +1714,8 @@ async function generatePostMeta({apiKey, model, title, 고정키워드 = "", sit
     `사이트별 말투: ${siteVoiceGuide(site)}`,
     `사이트별 발췌문 작성 순서: ${siteWritingFlow(site, "excerpt")}`,
     summary ? `확정된 본문 요약글: ${summary}` : "",
+    previousExcerpt ? `직전 발췌문: ${previousExcerpt}` : "",
+    repairFeedback ? `직전 발췌문에서 고칠 부분: ${repairFeedback}. 요약글과 같은 장면과 유효한 정보는 유지하고 이 부분만 고친다.` : "",
     "작성 순서는 문장을 복사하는 틀이 아니다. 제목의 구체적인 대상과 맞는 장면·내용을 새로 고르고, 제목과 무관한 공통 도입문이나 빈 끝맺음은 쓰지 않는다.",
     "발췌문은 본문·요약글과 같은 화자가 말하는 것처럼 작성한다. 제목을 설명문으로 풀어 쓰며 시작하지 말고, 제목에 맞는 장면과 그 장면에서 생길 궁금증으로 시작한다. 요약글과 문장을 그대로 복사하지 않되, 요약글 첫 문장의 상황 장면을 sceneAnchor로 정확히 뽑아 excerpt에 그대로 넣고 더 짧은 표현으로 쓴다. 작성 방식을 설명하는 틀 문장은 쓰지 않는다.",
     고정키워드 ? `포커스 키워드는 "${고정키워드}" 로 정해져 있다. focusKeyword 에 그대로 쓰고, excerpt 와 featuredImageAlt 에 이 문구를 자연스럽게 1회 포함해라.` : "",
@@ -1777,8 +1764,8 @@ async function generatePostMeta({apiKey, model, title, 고정키워드 = "", sit
 
   const parsed = extractJsonObject(extractOutputText(data));
   const generatedMeta = ensureMetaDefaults(parsed, title);
-  // 생성 결과가 조금 짧아도 먼저 보완한 뒤 검사해야 재시도 비용을 줄일 수 있다.
-  const meta = {...generatedMeta, excerpt: repairExcerptVoice(generatedMeta.excerpt, title)};
+  // 부족한 글자 수를 공통 문장으로 채우지 않고 생성된 발췌문 자체를 검사한다.
+  const meta = {...generatedMeta, excerpt: prepareSummary(generatedMeta.excerpt)};
   validateExcerpt(meta.excerpt, meta.focusKeyword, title);
 
   return {
@@ -2054,30 +2041,6 @@ function isFatalOpenAIError(error) {
   return /no credits remaining|insufficient_quota|exceeded your current quota|billing hard limit|credit balance is too low/i.test(message);
 }
 
-function padApprovalSummaryToRequiredLength(summary, site) {
-  let text = normalizeSpaces(summary);
-  const friendlyPhrases = ["왜", "어떻게", "할까요", "이유는", "이러한 경우에는"];
-  if (text && !friendlyPhrases.some((phrase) => text.includes(phrase))) {
-    text = normalizeSpaces(text + " 왜 그런지 함께 확인해 볼게요.");
-  }
-  if ([...text].length >= 140 && [...text].length <= 160) return text;
-  const additions = {
-    1: ["생활 속 쓰임과 당시의 변화를 함께 살피면 흐름이 더 또렷해집니다.", "관련된 변화도 함께 살펴볼게요.", "핵심 흐름도 확인해 볼게요."],
-    2: ["별자리의 모양과 주변 별을 함께 비교하면 처음 보는 하늘도 훨씬 편하게 읽을 수 있습니다.", "관측 시간과 하늘의 방향을 먼저 함께 살펴보면 좋습니다.", "계절에 따른 하늘의 모습도 함께 확인해 볼게요.", "하늘의 방향과 주변 별도 함께 확인해 볼게요.", "관측 시간과 하늘의 방향도 함께 살펴볼게요.", "처음에는 관측 시간부터 살피면 좋습니다.", "주변 별의 위치도 함께 확인해 볼게요.", "관측 시기와 위치도 함께 살펴볼게요.", "관측 시간도 함께 확인해 볼게요.", "주변 별도 함께 확인해 볼게요."],
-    3: ["기록한 수치와 실제 재배 환경을 같이 보면 다음 점검 순서를 정하기가 한결 수월해집니다.", "재배 환경도 함께 확인해 볼게요.", "점검 순서도 살펴볼게요."],
-    4: ["그때 떠오른 생각과 주변 반응을 나란히 보면 내 판단을 다시 살필 실마리를 찾을 수 있습니다.", "내 생각도 함께 돌아볼게요.", "판단의 기준도 살펴볼게요."],
-    5: ["눈에 띈 특징과 발견 장소를 함께 기록하면 주변 생물을 이해하는 데 더 도움이 됩니다.", "기록할 점도 함께 살펴볼게요.", "주변 모습도 확인해 볼게요."],
-    6: ["역의 동선과 주변 풍경을 함께 보면 여행 중 마주치는 공간이 더 가깝게 느껴질 수 있습니다.", "여행에 필요한 점도 살펴볼게요.", "주변 공간도 함께 볼게요."],
-  };
-  const candidates = additions[Number(site)] || ["관련된 장면과 기준을 함께 살피면 내용을 더 또렷하게 이해할 수 있습니다.", "관련된 기준도 함께 살펴볼게요.", "핵심도 확인해 볼게요."];
-  for (const addition of candidates) {
-    const combined = normalizeSpaces(text + " " + addition);
-    const length = [...combined].length;
-    if (length >= 140 && length <= 160) return combined;
-  }
-  return text;
-}
-
 async function generateApprovalSummary({apiKey, model, title, keyword, site = 0, recentSummaries = []}) {
   const requiredPhrases = ["왜", "어떻게", "할까요", "이유는", "이러한 경우에는"];
   const previousOpenings = recentSummaries
@@ -2085,7 +2048,9 @@ async function generateApprovalSummary({apiKey, model, title, keyword, site = 0,
     .filter(Boolean)
     .slice(-12)
     .join(" | ");
+  const previousEndings = recentSummaryEndings(recentSummaries);
   let lastError = "";
+  let previousCandidate = "";
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     const response = await openAiFetch(openAiResponsesUrl(), {
       method: "POST",
@@ -2099,7 +2064,7 @@ async function generateApprovalSummary({apiKey, model, title, keyword, site = 0,
             `메인키워드: ${keyword}`,
             "공백 포함 정확히 140~160자의 한국어 요약글을 작성한다.",
             "제목의 구체적인 대상·상황·관계에 맞는 생활 장면을 새로 고른다. 아래 참고 장면을 그대로 복사하지 않는다.",
-            `생활 장면 참고: ${situationForTitle(title, site)}`,
+            `생활 장면 참고: ${situationForTitle(title, site, recentSummaries)}`,
             "첫 문장은 제목 문구나 제목 앞부분을 그대로 풀어 쓰지 않는다.",
             "생활 장면 → 제목에 맞는 작성 계기(이유·변화·불편·발견·선택 중 하나) → 메인키워드 → 제목의 구체적인 내용과 독자가 확인할 점 순서로 자연스럽게 이어 쓴다.",
             "제목의 구체적인 핵심어를 두 개 이상 자연스럽게 포함한다. 제목 일부를 잘라 조사만 붙이거나, 어느 제목에도 쓸 수 있는 문장으로 채우지 않는다.",
@@ -2110,6 +2075,10 @@ async function generateApprovalSummary({apiKey, model, title, keyword, site = 0,
             "왜, 어떻게, 할까요, 이유는, 이러한 경우에는 중 하나를 자연스럽게 포함한다. 호기심이나 궁금 계열 단어만으로 작성 계기를 만들지 말고, 제목과 맞는 이유·변화·불편·발견을 고른다.",
             "이전 요약글과 같은 장면·도입 구조·끝맺음을 되풀이하지 않는다.",
             previousOpenings ? `피해야 할 이전 첫 문장: ${previousOpenings}` : "",
+            previousEndings ? `최근 글의 끝 문장과 똑같이 끝내지 않는다: ${previousEndings}` : "",
+            previousCandidate ? `직전 요약글: ${previousCandidate}` : "",
+            lastError ? `직전 요약글에서 고칠 부분: ${lastError}. 유효한 장면과 정보는 유지하고 이 부분만 고친다.` : "",
+            "글자 수가 부족하면 공통 안내 문장을 붙이지 말고 제목의 구체적인 대상·측정값·상황을 보충한다.",
             "‘~을 따라가면’, ‘제목 속 변화’, ‘이 대상이 어느 계절과 방향’처럼 조립한 문장을 쓰지 않는다.",
           ].filter(Boolean).join("\n")},
         ],
@@ -2121,14 +2090,14 @@ async function generateApprovalSummary({apiKey, model, title, keyword, site = 0,
     try { data = JSON.parse(body); } catch { throw new Error(`OpenAI 응답을 해석하지 못함: ${body.slice(0, 200)}`); }
     if (!response.ok) throw new Error(`OpenAI API 실패: ${data.error?.message || body.slice(0, 300)}`);
     let summary = stripTags(extractOutputText(data)).replace(/[“”"'\`]/g, "").replace(/\s+/g, " ").trim();
-    summary = padApprovalSummaryToRequiredLength(summary, site);
+    summary = prepareSummary(summary);
     try {
       const length = [...summary].length;
       if (length < 140 || length > 160) throw new Error(`요약글 글자 수가 조건과 다름 (${length}자 / 140~160자)`);
       if (!summary.includes(keyword)) throw new Error("요약글에 메인키워드가 없음");
       if (!/[가-힣]/.test(summary)) throw new Error("요약글이 한국어 문장 형식이 아님");
       if (!requiredPhrases.some((phrase) => summary.includes(phrase))) throw new Error("요약글에 친근한 작성 계기 표현이 없음");
-      validateApprovalSummaryStyle(summary, {recentSummaries, title});
+      validateApprovalSummaryStyle(summary, {recentSummaries, title, site});
       validateTitleKeywordConnection(summary, title, keyword, "요약글");
       validateSummarySpecificity(summary, {title, focusKeyword: keyword, recentSummaries});
       const review = await reviewApprovalSummary({apiKey, model, title, keyword, site, summary});
@@ -2136,6 +2105,7 @@ async function generateApprovalSummary({apiKey, model, title, keyword, site = 0,
       return {summary, usage: mergeUsage(extractUsage(data), review.usage)};
     } catch (error) {
       if (isFatalOpenAIError(error)) throw error;
+      previousCandidate = summary;
       lastError = error instanceof Error ? error.message : String(error);
     }
   }
@@ -2319,9 +2289,11 @@ function openingLooksLikeTitleParaphrase(summary, title) {
   return prefixLength >= 8 && (opening.startsWith(core.slice(0, prefixLength)) || core.startsWith(opening.slice(0, Math.min(12, opening.length))));
 }
 
-function validateApprovalSummaryStyle(summary, {recentSummaries = [], title = ""} = {}) {
+function validateApprovalSummaryStyle(summary, {recentSummaries = [], title = "", site = 0} = {}) {
   const text = normalizeSpaces(summary);
   validateHumanVoice(text, "요약글");
+  validateSummaryDistinctness(text, recentSummaries);
+  validateSiteVoice(text, site, "요약글");
   if (BANNED_APPROVAL_SUMMARY_PHRASES.some((phrase) => text.includes(phrase)) || /함께 (?:짚어|살펴|알아)/.test(text)) throw new Error("요약글에 반복되거나 내용이 없는 고정 문장이 포함됨");
   if ((text.match(/궁금(?:해|하|스럽|증)?/g) || []).length > 1) throw new Error("요약글에 궁금 계열 표현이 반복됨");
   const firstSentence = text.split(/[.!?]/)[0] || "";
@@ -2557,7 +2529,7 @@ async function generateArticle({apiKey, model, title, minChars, 키워드 = "", 
       const generatedSummary = await generateApprovalSummary({apiKey, model, title, keyword: 키워드, site, recentSummaries});
       summary = generatedSummary.summary;
       summaryUsage = generatedSummary.usage;
-      validateApprovalSummaryStyle(summary, {recentSummaries, title});
+      validateApprovalSummaryStyle(summary, {recentSummaries, title, site});
       validateTitleKeywordConnection(summary, title, 키워드, "요약글");
       html = applyApprovalSummary(html, summary);
     } catch (error) {
@@ -2805,16 +2777,19 @@ async function finalizePostStatus({siteUrl, username, appPassword, postId, statu
   return data;
 }
 
-function validateSavedPost(post, title, {minChars, focusKeyword, summary, meta} = {}) {
+function validateSavedPost(post, title, {minChars, focusKeyword, summary, meta, site = 0, recentSummaries = []} = {}) {
   const savedHtml = String(post?.content?.raw || post?.content?.rendered || "");
   if (!savedHtml) throw new Error("워드프레스에 저장된 본문이 비어 있음");
   if (stripTags(post?.title?.raw || post?.title?.rendered || "") !== title) {
     throw new Error("워드프레스에 저장된 제목이 요청 제목과 다름");
   }
   validateArticleHtml(savedHtml, title, {minChars, focusKeyword, expectedImages: 1});
+  validateArticleVoice(articleTextWithoutSummary(savedHtml), site);
   validateApprovalSummaryMatch(savedHtml, summary, focusKeyword);
+  validateApprovalSummaryStyle(summary, {title, site, recentSummaries});
   validateExcerpt(meta?.excerpt || "", focusKeyword, title);
   validateExcerptSituationMatch(summary, meta);
+  validateSiteVoice(meta?.excerpt || "", site, "발췌문");
 }
 
 // 라이센스 게이트(수강 코드 확인) 통과 후, process.env 우선 + .env.local 보조로 설정을 읽는다 (PRD D8·D9)
@@ -3041,10 +3016,12 @@ for (let index = 0; index < titles.length; index += 1) {
     let html = made.html;
     let articleUsage = made.usage;
     let articleSummary = made.summary || "";
-    // 본문 생성 단계가 만든 요약글도 별도 요약글과 같은 길이·말투 보완을 먼저 거친다.
-    articleSummary = padApprovalSummaryToRequiredLength(articleSummary, site);
+    // 생성된 요약글을 그대로 검사한다. 길이 부족을 공통 문장으로 채우지 않는다.
+    articleSummary = prepareSummary(articleSummary);
     let summaryPreparationError = made.summaryError || "";
     let metaReady = false;
+    let metaRepairFeedback = "";
+    let previousExcerpt = "";
     let 통과 = false;
     let 마지막오류 = "";
     // 비용 기록: 요약글·발췌문은 필요한 항목만 다시 만들고, 본문 전체 수정은 한 번만 허용한다.
@@ -3080,8 +3057,8 @@ for (let index = 0; index < titles.length; index += 1) {
 
         if (articleSummary) {
           try {
-            articleSummary = padApprovalSummaryToRequiredLength(articleSummary, site);
-            validateApprovalSummaryStyle(articleSummary, {recentSummaries, title});
+            articleSummary = prepareSummary(articleSummary);
+            validateApprovalSummaryStyle(articleSummary, {recentSummaries, title, site});
             validateTitleKeywordConnection(articleSummary, title, 이글키워드, "요약글");
             html = applyApprovalSummary(html, articleSummary);
           } catch (summaryError) {
@@ -3097,36 +3074,30 @@ for (let index = 0; index < titles.length; index += 1) {
         if (articleSummary && !metaReady) {
           try {
             const generatedMeta = await generatePostMeta({
-              apiKey: env.OPENAI_API_KEY, model, title, 고정키워드: 이글키워드, site, summary: articleSummary,
+              apiKey: env.OPENAI_API_KEY, model, title, 고정키워드: 이글키워드, site,
+              summary: articleSummary, previousExcerpt, repairFeedback: metaRepairFeedback,
             });
             meta = {
               ...generatedMeta.meta,
               focusKeyword: 이글키워드,
-              excerpt: repairExcerptVoice(generatedMeta.meta.excerpt, title),
+              excerpt: prepareSummary(generatedMeta.meta.excerpt),
             };
             metaUsage = mergeUsage(metaUsage, generatedMeta.usage);
             보정기록.소개문부분수정 += 1;
             validateExcerpt(meta.excerpt, meta.focusKeyword, title);
             validateExcerptSituationMatch(articleSummary, meta);
+            validateSiteVoice(meta.excerpt, site, "발췌문");
             if (!normalizeSpaces(meta.slug || "")) throw new Error("제목 내용에 맞는 영문 슬러그를 만들지 못함");
             metaReady = true;
+            metaRepairFeedback = "";
+            previousExcerpt = "";
           } catch (metaError) {
             if (isFatalOpenAIError(metaError)) throw metaError;
-            try {
-              const fallback = buildExcerptFromSummaryScene(articleSummary, title, 이글키워드);
-              meta = {
-                ...fallbackPostMeta(title),
-                focusKeyword: 이글키워드,
-                excerpt: fallback.excerpt,
-                sceneAnchor: fallback.sceneAnchor,
-              };
-              validateExcerpt(meta.excerpt, meta.focusKeyword, title);
-              validateExcerptSituationMatch(articleSummary, meta);
-              metaReady = true;
-            } catch (fallbackError) {
-              metaReady = false;
-              cycleErrors.push(fallbackError instanceof Error ? fallbackError.message : String(fallbackError));
-            }
+            // 제목과 맞지 않는 공통 발췌문으로 대체하지 않는다. 다음 순환에서 이 항목만 다시 만든다.
+            metaReady = false;
+            metaRepairFeedback = metaError instanceof Error ? metaError.message : String(metaError);
+            previousExcerpt = meta.excerpt || "";
+            cycleErrors.push(`발췌문 생성·검사 실패: ${metaRepairFeedback}`);
           }
         } else if (!articleSummary) {
           metaReady = false;
@@ -3150,6 +3121,8 @@ for (let index = 0; index < titles.length; index += 1) {
             expectedImages: 0,
             summary: articleSummary,
             meta: metaReady ? meta : null,
+            site,
+            recentSummaries,
           }),
         ];
         if (검사오류.length > 0) throw new Error([...new Set(검사오류)].join(" | "));
@@ -3241,10 +3214,11 @@ for (let index = 0; index < titles.length; index += 1) {
     const featuredMedia = await uploadFeaturedImage({siteUrl, username, appPassword, title, meta, generatedImage});
     html = repairDraftCandidate(html, title, meta.focusKeyword);
     const htmlWithImage = insertImageBlockIntoArticle(html, buildArticleImageBlock({media: featuredMedia}));
-    validateArticleHtml(htmlWithImage, title, {minChars, focusKeyword: meta.focusKeyword, expectedImages: 1});
-    validateApprovalSummaryMatch(htmlWithImage, articleSummary, meta.focusKeyword);
-    validateExcerpt(meta.excerpt, meta.focusKeyword, title);
-    validateExcerptSituationMatch(articleSummary, meta);
+    const 업로드전오류 = collectFullDraftErrors(htmlWithImage, title, {
+      minChars, focusKeyword: meta.focusKeyword, expectedImages: 1,
+      summary: articleSummary, meta, site, recentSummaries,
+    });
+    if (업로드전오류.length) throw new Error(`저장 전 최종 검사 실패: ${업로드전오류.join(" | ")}`);
     validateInlineImageBlock(htmlWithImage, featuredMedia);
     const localPath = join(outputDir, `${String(index + 1).padStart(3, "0")}_${safeFilename(title)}.html`);
     const visiblePath = join(visibleOutputDir, `${String(index + 1).padStart(3, "0")}_${safeFilename(title)}.html`);
@@ -3265,7 +3239,7 @@ for (let index = 0; index < titles.length; index += 1) {
       post = await updateDraftPostContent({siteUrl, username, appPassword, postId: post.id, html: htmlWithImage, featuredMediaId: featuredMedia.id, selectedCategory});
     }
     post = await readSavedPost({siteUrl, username, appPassword, postId: post.id});
-    validateSavedPost(post, title, {minChars, focusKeyword: meta.focusKeyword, summary: articleSummary, meta});
+    validateSavedPost(post, title, {minChars, focusKeyword: meta.focusKeyword, summary: articleSummary, meta, site, recentSummaries});
     if (!postHasInlineImage(post, featuredMedia)) {
       throw new Error("워드프레스 글 본문에 이미지 블록이 저장되지 않았습니다.");
     }
@@ -3276,7 +3250,7 @@ for (let index = 0; index < titles.length; index += 1) {
       if (!new Set(["publish", "future"]).has(post.status)) {
         throw new Error(`워드프레스 공개 상태 확인 실패: 응답 ${post.status || "없음"}`);
       }
-      validateSavedPost(post, title, {minChars, focusKeyword: meta.focusKeyword, summary: articleSummary, meta});
+      validateSavedPost(post, title, {minChars, focusKeyword: meta.focusKeyword, summary: articleSummary, meta, site, recentSummaries});
     } else if (post.status !== "draft") {
       throw new Error(`워드프레스 임시글 상태 확인 실패: 응답 ${post.status || "없음"}`);
     }
