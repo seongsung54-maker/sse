@@ -2063,7 +2063,7 @@ async function generateApprovalSummary({apiKey, model, title, keyword, site = 0,
           {role: "user", content: [
             `글 제목: ${title}`,
             `메인키워드: ${keyword}`,
-            "공백 포함 정확히 140~160자의 한국어 요약글을 작성한다.",
+            "공백 포함 150자 안팎, 반드시 140~160자인 한국어 요약글을 작성한다. 완성 뒤 공백까지 세어 범위를 확인하고 요약글만 출력한다.",
             "제목의 구체적인 대상·상황·관계에 맞는 생활 장면을 새로 고른다. 아래 참고 장면을 그대로 복사하지 않는다.",
             `생활 장면 참고: ${situationForTitle(title, site, recentSummaries)}`,
             "첫 문장은 제목 문구나 제목 앞부분을 그대로 풀어 쓰지 않는다.",
@@ -2083,7 +2083,8 @@ async function generateApprovalSummary({apiKey, model, title, keyword, site = 0,
             "‘~을 따라가면’, ‘제목 속 변화’, ‘이 대상이 어느 계절과 방향’처럼 조립한 문장을 쓰지 않는다.",
           ].filter(Boolean).join("\n")},
         ],
-        max_output_tokens: 300,
+        // 한국어 150자는 토큰 수가 더 클 수 있으므로 출력 한도에서 잘리지 않게 한다.
+        max_output_tokens: 700,
       }),
     });
     const body = await response.text();
