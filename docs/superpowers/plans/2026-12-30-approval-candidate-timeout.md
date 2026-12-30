@@ -41,4 +41,4 @@
 
 - [x] Update the agent script to continue after validation hold, with a bounded retry guard.
 - [x] Run repository tests and syntax checks.
-- [ ] Commit code, update the loader manifest to pin that commit, and verify GitHub content.
+- [x] Commit code, update the loader manifest to pin that commit, and verify GitHub content.
