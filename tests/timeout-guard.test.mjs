@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {readFile} from "node:fs/promises";
 import {join} from "node:path";
+import {fileURLToPath} from "node:url";
 
-const root = new URL("..", import.meta.url).pathname.replace(/^\/(.:)/, "$1");
+const root = fileURLToPath(new URL("..", import.meta.url));
 const read = (file) => readFile(join(root, file), "utf8");
 
 test("article worker returns before the Codex transport limit", async () => {

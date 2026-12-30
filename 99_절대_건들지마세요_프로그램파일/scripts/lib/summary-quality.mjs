@@ -51,7 +51,7 @@ export function validateSummaryDistinctness(summary, recentSummaries = []) {
 const formalSite = new Set([3]);
 const casualSites = new Set([1, 2, 6, 7, 8]);
 const casualEnding = /(?:해요|봐요|볼게요|이에요|예요|지요|죠|세요|네요|어요|아요|겨요|줘요|돼요|나요|까요|거든요|더라고요)$/u;
-const formalEnding = /(?:습니다|ㅂ니다|입니다|합니다|하십시오|됩니다)$/u;
+const formalEnding = /(?:습니다|[가-힣]니다|하십시오)$/u;
 
 function mismatchedVoiceCount(value, site) {
   const number = Number(site);

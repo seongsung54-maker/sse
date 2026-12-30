@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 
-import {createHash, randomInt} from "node:crypto";
+import {createHash} from "node:crypto";
 import {existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import {dirname, join} from "node:path";
 import {fileURLToPath} from "node:url";
 import {readTitleEntries, resolveTitleFile} from "./title-files.mjs";
 import {keysGuideMessage, requireLicense} from "./lib/env.mjs";
 import {wpFetch} from "./lib/wp.mjs";
-import {돈줄, 예산상태, 원장기록, 진행표시, 천단위, 퍼센트, 퍼센트문구} from "./lib/usage.mjs";
-import {appendRetryEntries} from "./lib/candidate-queue.mjs";
+import {돈줄, 예산상태, 원장기록, 실패시도기록, 진행표시, 천단위, 퍼센트, 퍼센트문구} from "./lib/usage.mjs";
+import {appendRetryEntries, selectWorkerCandidates} from "./lib/candidate-queue.mjs";
 import {prepareSummary, recentSummaryEndings, validateSummaryDistinctness, validateSiteVoice, validateArticleVoice} from "./lib/summary-quality.mjs";
 
 const programRoot = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -660,14 +660,14 @@ function collectFullDraftErrors(html, title, {minChars = 0, focusKeyword = "", e
   return [...new Set(errors)];
 }
 
-async function reviseSameDraft({apiKey, model, title, html, errors, focusKeyword = ""}) {
+async function reviseSameDraft({apiKey, model, title, html, errors, focusKeyword = "", site = 0}) {
   const response = await openAiFetch(openAiResponsesUrl(), {
     method: "POST",
     headers: {Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json"},
     body: JSON.stringify({
       model,
       input: [
-        {role: "system", content: "기존 승인글 원고를 고치는 편집자다. 새 글을 쓰지 말고 기존 사실과 구성을 최대한 유지한다. Gutenberg HTML만 출력한다. 번호 목록, Q./A. 표기, 중복 소제목, 굵은 포커스 키워드를 쓰지 않는다."},
+        {role: "system", content: `기존 승인글 원고를 고치는 편집자다. 새 글을 쓰지 말고 기존 사실과 구성을 최대한 유지한다. Gutenberg HTML만 출력한다. 번호 목록, Q./A. 표기, 중복 소제목, 굵은 포커스 키워드를 쓰지 않는다. 사이트별 화자 말투: ${siteVoiceGuide(site)}`},
         {role: "user", content: [`제목: ${title}`, focusKeyword ? `포커스 키워드: ${focusKeyword}` : "", "아래 오류를 모두 한 번에 고쳐라:", ...errors.map((error) => `- ${error}`), "", "기존 원고:", html].filter(Boolean).join("\n")},
       ],
       max_output_tokens: Number(env.ARTICLE_MAX_OUTPUT_TOKENS || 12000),
@@ -803,25 +803,6 @@ function titleKey(title) {
   return normalizeSpaces(title)
     .normalize("NFC")
     .toLowerCase();
-}
-
-function selectRandomUnusedTitleEntries(entries, usedTitleKeys, limit, randomIndex = randomInt) {
-  const seen = new Set(usedTitleKeys);
-  const available = [];
-  for (const entry of entries) {
-    const key = titleKey(entry.title);
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    available.push(entry);
-  }
-  const availableCount = available.length;
-  const count = limit > 0 ? Math.min(limit, availableCount) : availableCount;
-  // 부분 Fisher–Yates: 중복 없이 추첨하며 제목의 카테고리 정보도 함께 유지한다.
-  for (let i = 0; i < count; i += 1) {
-    const j = i + randomIndex(availableCount - i);
-    [available[i], available[j]] = [available[j], available[i]];
-  }
-  return {entries: available.slice(0, count), availableCount};
 }
 
 function readJsonArray(filePath) {
@@ -2556,13 +2537,14 @@ async function generateArticle({apiKey, model, title, minChars, 키워드 = "", 
 
 // 짧은 본문에 새 소제목 단락을 이어 붙여 분량을 채운다. 기존 내용은 그대로 두고 뒤에만 덧붙인다.
 // 수강생에게는 알리지 않는다 — 로그도 한 줄로만.
-async function extendArticle({apiKey, model, title, html, 부족자수}) {
+async function extendArticle({apiKey, model, title, html, 부족자수, site = 0}) {
   const 목표 = Math.max(600, Math.ceil(부족자수 * 1.3));
   const systemPrompt = [
     "너는 애드센스 승인용 정보성 글을 작성하는 한국어 에디터다.",
     "이미 쓰인 글의 뒤에 이어 붙일 새 단락만 쓴다. 이미 있는 내용을 반복하거나 요약하지 않는다.",
     "출력은 Gutenberg 블록 주석으로 감싼 HTML 본문만 쓴다. h1은 쓰지 않는다. 마크다운·설명문·코드블록은 쓰지 않는다.",
     "표는 <!-- wp:table --> 블록으로만 쓰고, 마크다운 표(|)는 쓰지 않는다.",
+    `사이트별 화자 말투: ${siteVoiceGuide(site)}`,
   ].join("\n");
   const userPrompt = [
     `글 제목: ${title}`,
@@ -2900,8 +2882,8 @@ const usedTitleKeys = new Set([
 ]);
 // 재검증 보관함은 보존하되, 일반 생성에서는 새 제목을 먼저 처리한다. 보관 항목이 새 임시글 저장을 막지 않게 한다.
 const requestedCount = limit > 0 ? limit : allTitleEntries.length;
-const selection = selectRandomUnusedTitleEntries(
-  allTitleEntries, includeUsedTitles ? new Set() : usedTitleKeys, 0,
+const selection = selectWorkerCandidates(
+  allTitleEntries, includeUsedTitles ? new Set() : usedTitleKeys, requestedCount,
 );
 // 새 제목을 먼저 처리하되, 제목 목록과 워드프레스 상태가 어긋나 새 제목이 전부 중복이면
 // 같은 실행에서 재검증 보관함도 이어서 처리한다. 두 목록의 같은 제목은 한 번만 남긴다.
@@ -2916,7 +2898,7 @@ if (selection.entries.length === 0 && retryEntries.length > 0 && !includeUsedTit
   const retryPosts = await fetchAllPostTitles({siteUrl, username, appPassword});
   if (retryPosts.complete) {
     const retryPostKeys = new Set(retryPosts.titles.map((title) => titleKey(title)));
-    retrySelection = appendRetryEntries([], retryEntries.filter((entry) => !retryPostKeys.has(titleKey(entry.title)))).slice(0, requestedCount);
+    retrySelection = appendRetryEntries([], retryEntries.filter((entry) => !retryPostKeys.has(titleKey(entry.title)))).slice(0, 1);
   }
 }
 const titleEntries = selection.entries.length > 0 ? selection.entries : retrySelection;
@@ -3126,7 +3108,7 @@ for (let index = 0; index < titles.length; index += 1) {
         const 현재글자수 = stripTags(html).replace(/\s/g, "").length;
         if (현재글자수 < minChars) {
           const 더 = await extendArticle({
-            apiKey: env.OPENAI_API_KEY, model, title, html, 부족자수: minChars - 현재글자수,
+            apiKey: env.OPENAI_API_KEY, model, title, html, 부족자수: minChars - 현재글자수, site,
           });
           html = repairDraftCandidate(`${html.trim()}\n\n${더.추가}`, title, meta.focusKeyword);
           articleUsage = mergeUsage(articleUsage, 더.usage);
@@ -3167,6 +3149,7 @@ for (let index = 0; index < titles.length; index += 1) {
               html,
               errors: 본문오류,
               focusKeyword: meta.focusKeyword,
+              site,
             });
             html = repairDraftCandidate(수정본.html, title, meta.focusKeyword);
             articleUsage = mergeUsage(articleUsage, 수정본.usage);
@@ -3196,6 +3179,21 @@ for (let index = 0; index < titles.length; index += 1) {
       // 한 번의 세트는 전체 검사 → 발견한 모든 오류 수정 → 전체 재검사다.
       // 세 세트를 모두 써도 실패하면 새 원고를 만들거나 같은 제목을 다시 뽑지 않는다.
       // 원고를 보관 목록에 남기고 이번 요청의 다음 제목으로 계속 진행한다.
+      const 실패사용량 = mergeUsage(metaUsage, articleUsage);
+      const 실패비용 = estimateCost({model, inputTokens: 실패사용량.inputTokens, outputTokens: 실패사용량.outputTokens, usdKrw});
+      if (실패사용량.totalTokens > 0) {
+        try {
+          실패시도기록({
+            site, title, model, reason: "validation-held",
+            input_tokens: 실패사용량.inputTokens, output_tokens: 실패사용량.outputTokens,
+            total_tokens: 실패사용량.totalTokens,
+            usd: 실패비용.estimatedUsd, krw: 실패비용.estimatedKrw,
+          });
+          예산 = 예산상태({env, usdKrw});
+        } catch (ledgerError) {
+          console.log(`  사용량 기록 실패: ${ledgerError instanceof Error ? ledgerError.message : String(ledgerError)}`);
+        }
+      }
       upsertRetryQueueEntry(visibleOutputDir, {
         site,
         title,
@@ -3211,9 +3209,13 @@ for (let index = 0; index < titles.length; index += 1) {
       results.push({
         site, title, ok: false, skipped: true, reason: "validation-held",
         summary: articleSummary, errors: 마지막오류.split(" | ").filter(Boolean), repairStats: 보정기록,
+        input_tokens: 실패사용량.inputTokens, output_tokens: 실패사용량.outputTokens,
+        total_tokens: 실패사용량.totalTokens,
+        estimated_usd: 실패비용.estimatedUsd, estimated_krw: 실패비용.estimatedKrw,
       });
       clearActiveRun(visibleOutputDir);
       console.log(`  보관: 같은 원고를 세 번 수정·점검했지만 통과하지 못해 저장하지 않음 — 재시도 보관함에 남기고 다음 제목으로 진행합니다.`);
+      console.log(`  💰 보관 원고: 토큰 ${천단위(실패사용량.totalTokens)}개 · 약 ${천단위(실패비용.estimatedKrw)}원`);
       진행.글건너뜀();
       // 보관한 제목은 이번 실행의 선택 목록에 한 번만 있으므로 다시 생성하지 않는다.
       // 요청한 저장 개수를 채울 때까지 다음 미사용 제목을 처리한다.
@@ -3426,21 +3428,29 @@ costSummary.image_estimated_usd = Number(costSummary.image_estimated_usd.toFixed
 costSummary.image_estimated_krw = Number(costSummary.image_estimated_krw.toFixed(1));
 costSummary.estimated_usd = Number(costSummary.estimated_usd.toFixed(6));
 costSummary.estimated_krw = Number(costSummary.estimated_krw.toFixed(1));
+const heldResults = results.filter((item) => item.reason === "validation-held");
+costSummary.failed_attempts = heldResults.length;
+costSummary.failed_total_tokens = heldResults.reduce((sum, item) => sum + Number(item.total_tokens || 0), 0);
+costSummary.failed_estimated_usd = Number(heldResults.reduce((sum, item) => sum + Number(item.estimated_usd || 0), 0).toFixed(6));
+costSummary.failed_estimated_krw = Number(heldResults.reduce((sum, item) => sum + Number(item.estimated_krw || 0), 0).toFixed(1));
+costSummary.all_attempts_estimated_usd = Number((costSummary.estimated_usd + costSummary.failed_estimated_usd).toFixed(6));
+costSummary.all_attempts_estimated_krw = Number((costSummary.estimated_krw + costSummary.failed_estimated_krw).toFixed(1));
 writeFileSync(join(outputDir, "cost-summary.json"), JSON.stringify(costSummary, null, 2), "utf8");
 writeFileSync(join(visibleOutputDir, "cost-summary.json"), JSON.stringify(costSummary, null, 2), "utf8");
 
 const success = results.filter((item) => item.ok && !item.skipped).length;
-const skippedCount = results.filter((item) => item.skipped).length;
-const failedCount = results.length - success - skippedCount;
+const duplicateCount = results.filter((item) => item.reason === "duplicate-on-wordpress").length;
+const heldCount = results.filter((item) => item.reason === "validation-held").length;
+const failedCount = results.length - success - duplicateCount - heldCount;
 
 console.log("");
 console.log("============================================");
 if (success > 0) {
   console.log(`  ✅ 다 됐어요! 새 글 ${success}개를 저장했어요`);
   console.log(publish ? "     워드프레스에 공개 글 또는 예약 공개 글로 저장했어요." : "     워드프레스 임시글에 들어 있어요. 글을 확인한 뒤 발행하세요");
-  console.log(`     이번에 든 돈: 약 ${Math.round(costSummary.estimated_krw)}원 · 토큰 ${천단위(costSummary.total_tokens)}개 (글 1개 평균 약 ${천단위(costSummary.estimated_krw / success)}원, 토큰 ${천단위(costSummary.total_tokens / success)}개)`);
+  console.log(`     이번에 든 돈: 약 ${Math.round(costSummary.all_attempts_estimated_krw)}원 · 성공 글 토큰 ${천단위(costSummary.total_tokens)}개 (글 1개 평균 약 ${천단위(costSummary.estimated_krw / success)}원, 토큰 ${천단위(costSummary.total_tokens / success)}개)`);
   if (예산.있음) {
-    console.log(`     💰 충전액 ${천단위(예산.예산krw)}원 중 ${퍼센트문구(퍼센트(costSummary.estimated_usd, 예산.예산usd))} 를 이번에 씀 · 지금까지 ${예산.쓴글수}개 · 약 ${천단위(예산.쓴krw)}원 (${퍼센트문구(예산.쓴퍼센트)})`);
+    console.log(`     💰 충전액 ${천단위(예산.예산krw)}원 중 ${퍼센트문구(퍼센트(costSummary.all_attempts_estimated_usd, 예산.예산usd))} 를 이번에 씀 · 지금까지 ${예산.쓴글수}개 · 약 ${천단위(예산.쓴krw)}원 (${퍼센트문구(예산.쓴퍼센트)})`);
     console.log(`     💰 남은 돈 약 ${천단위(예산.남은krw)}원 (${퍼센트문구(예산.남은퍼센트)} 남음)${예산.남은usd > 0 ? ` → 지금 속도면 약 ${Math.floor(예산.남은usd / (costSummary.estimated_usd / success))}개 더 만들 수 있어요` : " → 충전이 필요해요"}`);
   } else {
     console.log(`     💰 전체 누적 ${예산.전체.글수}개 · 약 ${천단위(예산.전체.krw)}원`);
@@ -3449,7 +3459,8 @@ if (success > 0) {
   console.log("  새로 만든 글이 없어요");
 }
 console.log("============================================");
-if (skippedCount > 0) console.log(`이미 있어서 건너뛴 제목 ${skippedCount}개 (같은 글을 두 번 만들지 않아요)`);
+if (duplicateCount > 0) console.log(`이미 있어서 건너뛴 제목 ${duplicateCount}개 (같은 글을 두 번 만들지 않아요)`);
+if (heldCount > 0) console.log(`검증에서 보관한 원고 ${heldCount}개 (저장하지 않고 다음 제목으로 이어갑니다)`);
 if (failedCount > 0) {
   console.log(`점검을 통과하지 못한 제목 ${failedCount}개 — 워드프레스에 올리지 않았어요.`);
   console.log("다시 실행하면 그 제목부터 다시 만듭니다.");

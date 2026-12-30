@@ -24,20 +24,21 @@ function 숫자(v) {
 }
 
 export function 원장읽기(경로 = 원장경로) {
-  if (!existsSync(경로)) return {버전: 1, 시작일: "", 합계: 빈합계(), 글: []};
+  if (!existsSync(경로)) return {버전: 1, 시작일: "", 합계: 빈합계(), 글: [], 시도: []};
   try {
     const raw = JSON.parse(readFileSync(경로, "utf8"));
     const 글 = Array.isArray(raw?.글) ? raw.글 : [];
-    return {버전: 1, 시작일: raw?.시작일 || (글[0]?.때 || ""), 합계: 합계내기(글), 글};
+    const 시도 = Array.isArray(raw?.시도) ? raw.시도 : [];
+    return {버전: 1, 시작일: raw?.시작일 || (글[0]?.때 || 시도[0]?.때 || ""), 합계: 합계내기(글, 시도), 글, 시도};
   } catch {
-    return {버전: 1, 시작일: "", 합계: 빈합계(), 글: []};
+    return {버전: 1, 시작일: "", 합계: 빈합계(), 글: [], 시도: []};
   }
 }
 
-function 합계내기(글들) {
+function 합계내기(글들, 실패시도들 = []) {
   const 합 = 빈합계();
-  for (const g of 글들) {
-    합.글수 += 1;
+  합.글수 = 글들.length;
+  for (const g of [...글들, ...실패시도들]) {
     합.input_tokens += 숫자(g.input_tokens);
     합.output_tokens += 숫자(g.output_tokens);
     합.total_tokens += 숫자(g.total_tokens);
@@ -49,7 +50,14 @@ function 합계내기(글들) {
   return 합;
 }
 
-// 글 하나가 끝날 때마다 한 줄 보탠다. 실패한 글은 여기 오지 않는다(돈은 들었어도 결과가 없으면 세지 않는다 — 단순함 우선).
+function 원장저장(원장, 경로) {
+  원장.합계 = 합계내기(원장.글, 원장.시도);
+  mkdirSync(dirname(경로), {recursive: true});
+  writeFileSync(경로, JSON.stringify({버전: 1, 설명: "성공 글과 검증 실패 시도의 API 사용 기록", 시작일: 원장.시작일, 합계: 원장.합계, 글: 원장.글, 시도: 원장.시도}, null, 2), "utf8");
+  return 원장;
+}
+
+// 성공한 글만 글 수에 넣는다.
 export function 원장기록(항목, 경로 = 원장경로) {
   const 원장 = 원장읽기(경로);
   const 줄 = {
@@ -64,11 +72,28 @@ export function 원장기록(항목, 경로 = 원장경로) {
     krw: Number(숫자(항목.krw).toFixed(1)),
   };
   원장.글.push(줄);
-  원장.합계 = 합계내기(원장.글);
   if (!원장.시작일) 원장.시작일 = 줄.때;
-  mkdirSync(dirname(경로), {recursive: true});
-  writeFileSync(경로, JSON.stringify({버전: 1, 설명: "이 키트가 OpenAI 를 쓴 기록. 글마다 한 줄. 지우면 '남은 돈' 계산이 처음부터 다시 시작됩니다.", 시작일: 원장.시작일, 합계: 원장.합계, 글: 원장.글}, null, 2), "utf8");
-  return 원장;
+  return 원장저장(원장, 경로);
+}
+
+// 검증에서 보관한 원고의 API 사용량도 비용에 넣되 완성 글 수와 발행 일정에는 넣지 않는다.
+export function 실패시도기록(항목, 경로 = 원장경로) {
+  const 원장 = 원장읽기(경로);
+  const 줄 = {
+    때: new Date().toISOString(),
+    site: 숫자(항목.site) || 1,
+    title: String(항목.title || "").trim(),
+    model: String(항목.model || ""),
+    reason: String(항목.reason || "validation-held"),
+    input_tokens: 숫자(항목.input_tokens),
+    output_tokens: 숫자(항목.output_tokens),
+    total_tokens: 숫자(항목.total_tokens) || 숫자(항목.input_tokens) + 숫자(항목.output_tokens),
+    usd: Number(숫자(항목.usd).toFixed(6)),
+    krw: Number(숫자(항목.krw).toFixed(1)),
+  };
+  원장.시도.push(줄);
+  if (!원장.시작일) 원장.시작일 = 줄.때;
+  return 원장저장(원장, 경로);
 }
 
 // 충전액 대비 상태. OPENAI_BUDGET_USD 가 없으면 있음:false.
@@ -78,7 +103,8 @@ export function 예산상태({env, 원장 = 원장읽기(), usdKrw}) {
   const 환율 = 숫자(usdKrw) || 숫자(env?.ARTICLE_USD_KRW) || 1450;
   const 기준 = String(env?.OPENAI_BUDGET_SET_AT || "").trim();
   const 대상 = 기준 ? 원장.글.filter((g) => String(g.때 || "") >= 기준) : 원장.글;
-  const 쓴 = 합계내기(대상);
+  const 실패대상 = 기준 ? (원장.시도 || []).filter((g) => String(g.때 || "") >= 기준) : (원장.시도 || []);
+  const 쓴 = 합계내기(대상, 실패대상);
   const 있음 = 예산usd > 0;
   const 남은usd = 있음 ? Math.max(예산usd - 쓴.usd, 0) : 0;
   return {

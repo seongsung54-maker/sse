@@ -15,7 +15,7 @@ import {fileURLToPath} from "node:url";
 import {Worker} from "node:worker_threads";
 import {homedir} from "node:os";
 
-export const 버전 = "2026-12-22a";
+export const 버전 = "2026-12-30a";
 
 // 글 한 편은 끝까지 확인한 뒤 다음 글을 시작한다.
 // 도구 호출의 5분 상한 안에서 공개 저장 결과를 확인하도록 최대 270초까지 기다린다.
@@ -411,7 +411,13 @@ export async function 제목상태({작업폴더, 사이트 = 1, 워드프레스
   }
   const 만든수 = 쓴키.size;
   const 남은수 = 제목들.filter((t) => !쓴키.has(제목키(t))).length;
-  return {사이트, 제목수: 전체, 만든수, 기록만든수, 워드프레스에이미있음, 대조, 남은수};
+  let 보관키 = new Set();
+  try {
+    const rows = JSON.parse(await readFile(join(결과폴더(작업폴더), `site-${String(사이트).padStart(2, "0")}`, "validation-retry-queue.json"), "utf8"));
+    if (Array.isArray(rows)) 보관키 = new Set(rows.filter((r) => r?.status === "held").map((r) => 제목키(r.title)));
+  } catch {}
+  const 새제목수 = 제목들.filter((t) => !쓴키.has(제목키(t)) && !보관키.has(제목키(t))).length;
+  return {사이트, 제목수: 전체, 만든수, 기록만든수, 워드프레스에이미있음, 대조, 남은수, 새제목수};
 }
 
 // ───────── 실행 (코드스페이스 판 스크립트를 Worker 로) ─────────
@@ -474,7 +480,7 @@ export async function 글만들기(옵션 = {}) {
     일: async () => {
       const target = Math.max(1, Math.floor(Number(옵션.개수) || 1));
       if (target <= ARTICLE_BATCH_CHUNK_SIZE) return 글만들기본체(옵션);
-      const merged = {이번에만든수: 0, 돈: [], 완료: [], 실패: [], 건너뜀: [], 보관: [], 이번글: []};
+      const merged = {이번에만든수: 0, 돈: [], 완료: [], 실패: [], 건너뜀: [], 보관: [], 보관상세: [], 이번글: []};
       let last = null;
       let remaining = target;
       let heldRetries = 0;
@@ -490,13 +496,14 @@ export async function 글만들기(옵션 = {}) {
         merged.실패.push(...(part.실패 || []));
         merged.건너뜀.push(...(part.건너뜀 || []));
         merged.보관.push(...(part.보관 || []));
+        merged.보관상세.push(...(part.보관상세 || []));
         merged.이번글.push(...(part.이번글 || []));
         if (gained > 0) {
           remaining = Math.max(0, remaining - gained);
           heldRetries = 0;
           continue;
         }
-        if (part.결과 === "실패" && (part.보관 || []).length > 0 && heldRetries < ARTICLE_MAX_HELD_RETRIES_PER_REQUEST) {
+        if (part.결과 === "보관" && (part.보관상세 || []).length > 0 && heldRetries < ARTICLE_MAX_HELD_RETRIES_PER_REQUEST) {
           heldRetries += 1;
           continue;
         }
@@ -512,6 +519,7 @@ export async function 글만들기(옵션 = {}) {
         실패: merged.실패,
         건너뜀: merged.건너뜀,
         보관: [...new Set(merged.보관)],
+        보관상세: merged.보관상세,
         이번글: merged.이번글,
       };
     },
@@ -579,6 +587,7 @@ async function 글만들기본체({작업폴더, 사이트 = 1, 개수 = 1, 날�
   const 뒤상태 = await 제목상태({작업폴더, 사이트, 워드프레스대조: r.종료코드 === 124});
   // 이번에 만든 글의 제목·발행 날짜·편집 링크 (프로그램이 남긴 last-run.json 에서)
   let 이번글 = [];
+  let 보관상세 = [];
   try {
     const 실행후기록 = await readFile(실행기록파일, "utf8");
     // Worker가 시간 초과되면 last-run.json은 이전 실행 내용 그대로다.
@@ -586,6 +595,9 @@ async function 글만들기본체({작업폴더, 사이트 = 1, 개수 = 1, 날�
     if (실행후기록 === 실행전기록) throw new Error("이번 실행의 저장 기록이 아직 없음");
     const rows = JSON.parse(실행후기록);
     const 실행기록 = Array.isArray(rows) ? rows : [];
+    보관상세 = 실행기록
+      .filter((x) => x && x.reason === "validation-held")
+      .map((x) => ({제목: x.title, 오류: Array.isArray(x.errors) ? x.errors : [], 예상비용원: Number(x.estimated_krw || 0)}));
     이번글 = 실행기록.filter((x) => x && x.ok && !x.skipped).map((x) => {
       const d = x.date ? new Date(x.date) : null;
       const 날짜 = d && !Number.isNaN(d.getTime()) ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}` : String(x.date || "");
@@ -604,6 +616,7 @@ async function 글만들기본체({작업폴더, 사이트 = 1, 개수 = 1, 날�
   let 결과 = "됨";
   if (만든수 > 0) 결과 = "됨";
   else if (r.종료코드 === 124) 결과 = "시간 초과";
+  else if (보관상세.length > 0) 결과 = "보관";
   else if (실패.length || 보관알림.length) 결과 = "실패";
   else if (건너뜀.length) 결과 = "건너뜀";
   else 결과 = "안 만들어짐";
@@ -619,8 +632,10 @@ async function 글만들기본체({작업폴더, 사이트 = 1, 개수 = 1, 날�
     할일,
     건너뜀,
     보관: [...new Set(보관알림)],
+    보관상세,
     이번글,
     남은제목: 뒤상태.남은수,
+    새제목수: 뒤상태.새제목수,
     지금까지만든수: 뒤상태.만든수,
     다음: 뒤상태.남은수 > 0 ? `앱.승인글.글만들기({ 작업폴더, 사이트: ${사이트}, 개수: 1${공개모드 ? ", 공개발행: true" : ""} })` : "",
     화면: 마지막줄들(r.출력, 40),
